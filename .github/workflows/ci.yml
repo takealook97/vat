@@ -50,8 +50,14 @@ jobs:
           git config --global user.email "ci@example.com"
           git config --global init.defaultBranch main
 
+      # go test stops a package after ten minutes unless told otherwise. Every
+      # test here drives real git, and a Windows runner starts a process far more
+      # slowly than the others: on 2026-12-09 internal/cli took 27s on Linux and
+      # 203s on macOS, and was still passing tests on Windows when the ten minutes
+      # ran out. The limit exists to catch a hang, so it sits well above the
+      # slowest platform instead of at the default.
       - name: Test
-        run: go test -race ./...
+        run: go test -race -timeout 30m ./...
 
       - name: Build
         run: go build ./...
