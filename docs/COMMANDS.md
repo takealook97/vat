@@ -585,8 +585,10 @@ Removed with `git worktree remove <path>`, never `--force`.
   volume included, is `retained`: vat cannot tell whose it is. An engine that
   does not label anonymous volumes leaves them retained. A volume whose
   containers are already gone can no longer be placed, and shows only as a
-  coverage line. Each is re-inspected by ID before acting, and
-  the project is placed again from that fresh inventory: one no longer wholly
+  coverage line. The inventory is read again right before each single
+  removal (stopping and removing one container count as one), each resource
+  is re-inspected by ID on that reading, and
+  the project is placed again from it: one no longer wholly
   inside the workspace, or whose containers can no longer be placed, has its
   remaining items `blocked` and nothing more of it is removed. Each resource's
   ownership is judged again on what that fresh inventory holds under its key
@@ -632,7 +634,8 @@ afterwards, and survives only until git collects unreachable objects.
 
 Every recheck runs right before its removal command, but the window between the
 last recheck and the removal cannot be closed from outside git and docker: a
-change made in that instant is not seen.
+change made in that instant is not seen. For docker that window is one docker
+command wide: the inventory read just before the removal.
 
 | State | Meaning |
 | --- | --- |

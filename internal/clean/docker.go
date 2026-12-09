@@ -212,26 +212,13 @@ func (p *dockerPlan) reportUnplaced(resources []dockerx.Resource, projects map[s
 	}
 }
 
-// apply re-inspects, then stops and removes each planned resource by ID.
+// apply stops and removes each planned resource by ID, reading the inventory
+// again before each one. One reading for the whole batch would judge the last
+// volume on what the engine held before the first container stopped, and a
+// volume recreated under the same name in that time would be removed.
 func (p *dockerPlan) apply(ctx context.Context, client dockerx.Client, _ Options) []Item {
 	if len(p.actions) == 0 {
 		return nil
-	}
-	current := map[string]dockerx.Resource{}
-	var projects map[string]*placement
-	if resources, err := client.Inventory(ctx); err == nil {
-		for _, r := range resources {
-			current[r.Kind+"\x00"+r.ID] = r
-		}
-		// Placed again from what the engine holds now: a container of the
-		// same project can have appeared outside the workspace since the plan.
-		projects = placeProjects(resources, p.roots)
-	} else {
-		out := make([]Item, 0, len(p.actions))
-		for _, action := range p.actions {
-			out = append(out, withState(action.item, StateBlocked, "docker did not answer before removal"))
-		}
-		return out
 	}
 	// What the plan kept stays reported: after the containers go, a held
 	// volume has no container left to place it, and would otherwise vanish
@@ -242,26 +229,13 @@ func (p *dockerPlan) apply(ctx context.Context, client dockerx.Client, _ Options
 			out = append(out, item)
 		}
 	}
+	// emptied are projects whose containers this run removed: their placement
+	// is gone because of the run, not because the project moved.
+	emptied := map[string]bool{}
 	for _, action := range p.actions {
-		if placed := projects[action.project]; placed == nil || !placed.inside || placed.outside {
-			out = append(out, withState(action.item, StateBlocked,
-				"its project is no longer wholly inside the workspace, so nothing more of it was removed"))
-			continue
-		}
-		r, ok := current[action.resource.Kind+"\x00"+action.resource.ID]
-		if !ok {
-			out = append(out, withState(action.item, StateRetained, "it was already gone"))
-			continue
-		}
-		// The key can now name another resource: a volume is keyed by its
-		// name, and one recreated under it says nothing of the one judged.
-		if !belongs(r, action.project, action.allowed) {
-			out = append(out, withState(action.item, StateBlocked,
-				"it changed since it was inspected, so it was not removed"))
-			continue
-		}
-		if r.Kind != dockerx.KindContainer && usedOutside(r, action.allowed) {
-			out = append(out, withState(action.item, StateBlocked, "a container outside the project began using it"))
+		r, blocked := p.recheck(ctx, client, action, emptied)
+		if blocked != nil {
+			out = append(out, *blocked)
 			continue
 		}
 		if r.Kind == dockerx.KindContainer && r.Running {
@@ -274,7 +248,51 @@ func (p *dockerPlan) apply(ctx context.Context, client dockerx.Client, _ Options
 			out = append(out, withState(action.item, StateFailed, "docker refused the removal"))
 			continue
 		}
+		if r.Kind == dockerx.KindContainer {
+			emptied[action.project] = true
+		}
 		out = append(out, withState(action.item, StateRemoved, action.item.Reason))
 	}
 	return out
+}
+
+// recheck reads the inventory and judges one planned resource on it. It
+// returns the item to report instead of removing, or nil when removal may go
+// ahead.
+func (p *dockerPlan) recheck(ctx context.Context, client dockerx.Client, action dockerAction, emptied map[string]bool) (dockerx.Resource, *Item) {
+	block := func(state, reason string) (dockerx.Resource, *Item) {
+		item := withState(action.item, state, reason)
+		return dockerx.Resource{}, &item
+	}
+	resources, err := client.Inventory(ctx)
+	if err != nil {
+		return block(StateBlocked, "docker did not answer before removal")
+	}
+	// Placed again from what the engine holds now: a container of the same
+	// project can have appeared outside the workspace since the plan.
+	placed := placeProjects(resources, p.roots)[action.project]
+	if (placed == nil && !emptied[action.project]) || (placed != nil && (!placed.inside || placed.outside)) {
+		return block(StateBlocked,
+			"its project is no longer wholly inside the workspace, so nothing more of it was removed")
+	}
+	var r dockerx.Resource
+	found := false
+	for _, candidate := range resources {
+		if candidate.Kind == action.resource.Kind && candidate.ID == action.resource.ID {
+			r, found = candidate, true
+			break
+		}
+	}
+	if !found {
+		return block(StateRetained, "it was already gone")
+	}
+	// The key can now name another resource: a volume is keyed by its name,
+	// and one recreated under it says nothing of the one judged.
+	if !belongs(r, action.project, action.allowed) {
+		return block(StateBlocked, "it changed since it was inspected, so it was not removed")
+	}
+	if r.Kind != dockerx.KindContainer && usedOutside(r, action.allowed) {
+		return block(StateBlocked, "a container outside the project began using it")
+	}
+	return r, nil
 }
