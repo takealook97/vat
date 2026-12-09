@@ -268,7 +268,14 @@ vat ships the procedure, not the hook. A cloned repository that runs commands
 at session end creates a supply-chain path, and runtimes differ in how they
 trigger work. A person wires the procedure into their own runtime configuration,
 for example through a Claude Code Stop hook, or as a step immediately after
-`vat changeset close`. vat generates and installs no runtime hooks.
+`vat changeset close`. vat generates no runtime hooks.
+
+The one hook vat installs is a git `post-merge` hook, and only on request:
+`vat hooks install` writes it into the clone's own private hooks directory,
+never into a tracked or global one, and the hook only runs `vat repair`. The
+opt-in is local git config, so it covers that clone and its linked worktrees,
+which share one hooks directory and one local config, and no other clone. See
+[`vat hooks`](COMMANDS.md#vat-hooks).
 
 The procedure runs mechanical upkeep, reviews drift against pinned evidence
 with an independent reviewer, and links reusable knowledge to closed changesets.

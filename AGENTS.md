@@ -48,6 +48,7 @@ internal/syncx          the update state machine
 internal/doctor         environment diagnosis
 internal/lint           workspace rules and safe repair
 internal/repair         the repairs that need no judgement, as idempotent steps
+internal/hooks          the one post-merge hook vat installs, on request
 internal/harness        generated regions, roles, runtime adapters
 internal/brain          records, projections, lifecycle, query
 internal/changeset      multi-repository completion records

@@ -116,6 +116,7 @@ func Run(ctx context.Context, ws *workspace.Workspace, opts Options) Report {
 	add(checkBrain(ws, now, opts.DriftedClaims)...)
 	add(checkChangesets(ws, now)...)
 	add(checkRecoverability(ctx, ws)...)
+	add(checkHooks(ctx, ws)...)
 	if opts.Network {
 		add(checkNetwork(ctx)...)
 	}

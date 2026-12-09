@@ -878,7 +878,12 @@ without consequence. Anything seeded is therefore ordinary content under
 The starter procedures are `before-cross-repo-work`, `consult-the-brain-first`,
 and `keep-the-brain-current`. They are seeded only by `vat init`; harness
 rendering generates adapters from existing canonical procedures and does not
-install missing starters or runtime hooks.
+install missing starters or runtime hooks. The one hook vat installs is a git
+`post-merge` hook, written only by an explicit `vat hooks install`, only into
+the clone's own private hooks directory, never into a tracked or global one;
+the hook only runs `vat repair`. The opt-in is the local git config key
+`vat.hooks=managed`, so it covers that clone and its linked worktrees, which
+share one hooks directory and one local config.
 
 A definition **MAY** name the runtimes it targets; naming none targets every
 runtime that has an adapter of that kind. Roles and skills both have adapters

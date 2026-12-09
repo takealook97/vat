@@ -376,6 +376,85 @@ keep the order above.
 
 ---
 
+## vat hooks
+
+```
+vat hooks install [--tracked-hooks]
+vat hooks check
+vat hooks remove
+```
+
+Opt one clone in to running `vat repair` after every merge. Nothing happens in
+a clone that does not run `install`: the opt-in is the local git config key
+`vat.hooks=managed`, which no commit carries. A clone and its linked worktrees
+share one hooks directory and one local config, so the opt-in covers all of
+them.
+
+`install` sets the key and writes one `post-merge` hook, mode `0755`, LF line
+endings, into the clone's private hooks directory under the Git common
+directory. It writes the hook only when none is there; a hook byte-identical to
+one vat wrote is left as it is, and any other hook is never touched: the block
+to add by hand is printed instead. When `core.hooksPath` points anywhere else,
+tracked, global, or external, vat writes nothing there and prints the block,
+or says the hook there already holds it. A tracked hook runs in every clone,
+so adding it is the team's commit.
+
+The hook and the printed block are the same text, between `# vat:begin managed`
+and `# vat:end managed`. It changes to the repository's top level, unsets
+git's repository-local variables, and does nothing when `VAT_ACTIVE` is set
+(vat itself started the merge), when no `vat` is on PATH, when this clone's
+local `vat.hooks` is not `managed`, or when `vat repair --help` fails (a vat
+older than repair). Otherwise it runs `vat repair --quiet --keep-requires`. A
+failed repair prints one line saying the merge succeeded and to run
+`vat repair`. The hook always exits `0`: the merge has already happened.
+
+`--tracked-hooks` also sets `core.hooksPath=.githooks`, with the marker
+`vat.hooksPathSetBy=vat`, in the root and each cloned repository that tracks a
+`.githooks/` directory and has no `core.hooksPath` at any scope. That enables
+every hook the repository tracks there, now and later, and the output says so.
+A repository that already sets `core.hooksPath` is reported and left.
+
+vat writes no Claude Code settings file. `install` prints the `SessionStart`
+fragment that runs the same guarded repair.
+
+```console
+$ vat hooks install
+OK    . vat.hooks               set to managed in this clone's local config
+OK    . post-merge              written to this clone's private hooks directory
+```
+
+`check` writes nothing. In a clone that never opted in it prints one `INFO`
+line and exits `0`. Otherwise it reports the opt-in, whether the `post-merge`
+hook git will run is present, executable, and holds the block, and each
+repository whose `core.hooksPath` no longer matches what vat set, with a `WARN`
+for each missing piece.
+
+```console
+$ vat hooks check
+OK    . vat.hooks               managed
+WARN  . post-merge              missing from .git/hooks; run vat hooks install
+```
+
+`remove` unsets `vat.hooks`, deletes the private hook only when it is
+byte-identical to one vat wrote, and unsets `core.hooksPath` and
+`vat.hooksPathSetBy` only where the marker is set and the value is still
+`.githooks`. An edited hook or value is reported with `WARN` and left.
+
+Under `--json` each subcommand prints one object: `opted_in`, `items` (each
+with `repository`, `subject`, `level` of `ok`, `info` or `warn`, and `detail`),
+and `snippet` and `session_start` when they were printed.
+
+`vat doctor` gains a Hooks section with the same items only in a clone that
+opted in; its output elsewhere does not change.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | nothing is missing, or the clone never opted in (`check`) |
+| 1 | a piece is missing or was left because it was edited, or the root is not a git repository |
+| 2 | the invocation was wrong |
+
+---
+
 ## vat exec
 
 ```
