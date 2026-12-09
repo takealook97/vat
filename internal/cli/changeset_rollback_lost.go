@@ -69,30 +69,14 @@ func incompleteClone(ctx context.Context, dir string) (string, error) {
 	if shallow == "true" {
 		return "a shallow clone lacks history that exists upstream", nil
 	}
-	filters, err := configLines(ctx, dir, "--get-regexp", `^(remote\..*\.partialclonefilter|extensions\.partialclone)$`)
+	partial, err := gitx.PartialClone(ctx, dir)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("check for a partial clone: %w", err)
 	}
-	// A promisor remote makes a missing object fetchable even with no filter
-	// configured. The boolean read accepts every spelling git does.
-	promisors, err := configLines(ctx, dir, "--bool", "--get-regexp", `^remote\..*\.promisor$`)
-	if err != nil {
-		return "", err
-	}
-	if filters != "" || strings.Contains(promisors, " true") {
+	if partial {
 		return "a partial clone fetches objects on demand, so a missing one may exist upstream", nil
 	}
 	return "", nil
-}
-
-// configLines runs `git config` and returns its output; exit 1 means no match.
-func configLines(ctx context.Context, dir string, args ...string) (string, error) {
-	out, err := gitx.Run(ctx, dir, append([]string{"config"}, args...)...)
-	var exitErr *exec.ExitError
-	if err != nil && (!errors.As(err, &exitErr) || exitErr.ExitCode() != 1) {
-		return "", fmt.Errorf("check for a partial clone: %w", err)
-	}
-	return strings.TrimSpace(out), nil
 }
 
 // isOwnRepository is true only when dir is the top level of a repository of its
