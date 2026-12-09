@@ -509,9 +509,19 @@ is `blocked`. `--apply` instead judges against the commit `git ls-remote --heads
 reports for that branch in this run: a target the remote no longer has, or whose
 reported commit is not present after the fetch (the remote moved during the run,
 or the refspecs do not cover it), makes the repository's git items `blocked`. Every
-git command clean runs sets `GIT_NO_REPLACE_OBJECTS=1`, so a local replacement
-object cannot make work look landed; a repository whose common directory has a
-non-empty `info/grafts` file has its git items `blocked`.
+git command clean runs sets `GIT_NO_REPLACE_OBJECTS=1` and runs without the
+repository-local variables Git names (`git rev-parse --local-env-vars`), so a
+local replacement object, an inherited `GIT_GRAFT_FILE` or `GIT_SHALLOW_FILE`,
+or configuration passed through the environment cannot make work look landed; a
+repository whose common directory has a non-empty `info/grafts` file has its git
+items `blocked`.
+
+Every git command clean runs also sets `GIT_NO_LAZY_FETCH=1`. A partial clone,
+one where any remote has `promisor` true or a `partialclonefilter`, or where
+`extensions.partialclone` is set, is not judged at all: a lookup there could
+fetch a missing object, and a Git too old to know that variable would. Its
+trees, worktrees and branches are listed as `blocked` from refs alone, in the
+plan and in apply, and it is never fetched.
 
 | Flag | Effect |
 | --- | --- |

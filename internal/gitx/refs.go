@@ -253,3 +253,55 @@ func HasCommit(ctx context.Context, dir, rev string) bool {
 	_, err := Run(ctx, dir, "cat-file", "-e", rev+"^{commit}")
 	return err == nil
 }
+
+// PartialClone reports whether the repository is a partial clone: a remote
+// with promisor set or a partial-clone filter configured, or
+// extensions.partialclone set. In such a repository looking up a missing
+// object can fetch it from the remote, so a read is no longer local.
+func PartialClone(ctx context.Context, dir string) (bool, error) {
+	promisors, err := configValues(ctx, dir, "--type=bool", `^remote\..*\.promisor$`)
+	if err != nil {
+		return false, err
+	}
+	for _, value := range promisors {
+		if value == "true" {
+			return true, nil
+		}
+	}
+	set, err := configValues(ctx, dir, "", `^(extensions\.partialclone|remote\..*\.partialclonefilter)$`)
+	if err != nil {
+		return false, err
+	}
+	for _, value := range set {
+		if value != "" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// configValues returns the values of every key matching pattern, none when
+// no key matches.
+func configValues(ctx context.Context, dir, typ, pattern string) ([]string, error) {
+	args := []string{"config", "-z"}
+	if typ != "" {
+		args = append(args, typ)
+	}
+	out, err := runRaw(ctx, dir, append(args, "--get-regexp", pattern)...)
+	if err != nil {
+		if quietNegative(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	entries := strings.Split(string(out), "\x00")
+	values := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry == "" {
+			continue
+		}
+		_, value, _ := strings.Cut(entry, "\n")
+		values = append(values, value)
+	}
+	return values, nil
+}

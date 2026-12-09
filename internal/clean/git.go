@@ -101,6 +101,10 @@ func discover(ctx context.Context, ws *workspace.Workspace) ([]*repo, []string) 
 // not fetch at all when a configured refspec would write outside the
 // remote's tracking namespace.
 func (r *repo) goOnline(ctx context.Context, remote string) {
+	if reason := lazyFetching(ctx, r.dir); reason != "" {
+		r.offline = reason
+		return
+	}
 	if reason := unsafeRefspecs(ctx, r.dir, remote); reason != "" {
 		r.offline = reason
 		return
@@ -168,6 +172,20 @@ func grafted(ctx context.Context, dir string) string {
 	return ""
 }
 
+// lazyFetching returns why a lookup in the repository could fetch, or "".
+// Every command clean runs asks git not to fetch lazily; the configuration is
+// read as well because a git too old to know that variable fetches anyway.
+func lazyFetching(ctx context.Context, dir string) string {
+	partial, err := gitx.PartialClone(ctx, dir)
+	switch {
+	case err != nil:
+		return "could not read whether it is a partial clone, so nothing here was judged or fetched"
+	case partial:
+		return "it is a partial clone, where a lookup could fetch from the remote, so nothing here was judged or fetched"
+	}
+	return ""
+}
+
 // landing is what work must reach to count as landed.
 type landing struct {
 	// revs are the commits or refs work must be an ancestor of, every one.
@@ -219,6 +237,10 @@ func (p *repoPlan) add(kind, name, state, reason string) Item {
 // judgeRepo decides every item of one repository without changing anything.
 func judgeRepo(ctx context.Context, ws *workspace.Workspace, r *repo, opts Options) *repoPlan {
 	plan := &repoPlan{repo: r}
+	if reason := lazyFetching(ctx, r.dir); reason != "" {
+		plan.blockUnread(ctx, ws, reason)
+		return plan
+	}
 	trees, err := gitx.Worktrees(ctx, r.dir)
 	if err != nil {
 		plan.add(KindTree, r.name, StateBlocked, "could not list worktrees: "+gitx.Redact(err.Error()))
@@ -245,6 +267,25 @@ func judgeRepo(ctx context.Context, ws *workspace.Workspace, r *repo, opts Optio
 		plan.blockEverything(r.offline)
 	}
 	return plan
+}
+
+// blockUnread lists the repository's trees and branches as blocked without
+// judging any of them. Listing reads only refs and worktree registrations; a
+// judgement reads objects, and in a partial clone a missing object is fetched.
+func (p *repoPlan) blockUnread(ctx context.Context, ws *workspace.Workspace, reason string) {
+	p.add(KindTree, displayPath(ws, p.repo.dir), StateBlocked, reason)
+	if trees, err := gitx.Worktrees(ctx, p.repo.dir); err == nil {
+		for _, tree := range trees[1:] {
+			p.linkedPaths = append(p.linkedPaths, tree.Path)
+			p.add(KindWorktree, displayPath(ws, tree.Path), StateBlocked, reason)
+		}
+	}
+	if branches, err := gitx.LocalBranches(ctx, p.repo.dir); err == nil {
+		for _, b := range branches {
+			p.add(KindBranch, b.Name, StateBlocked, reason)
+		}
+	}
+	p.coverage = append(p.coverage, p.repo.name+": "+reason)
 }
 
 // ownerFirst returns the sharers' distinct branches, the one whose directory is

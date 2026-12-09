@@ -75,7 +75,7 @@ func commandEnv(ctx context.Context) []string {
 	env := ChildEnv(os.Environ())
 	if ctx.Value(landingProof{}) != nil {
 		env = withoutVariables(env, landingProofVariables)
-		env = append(env, "GIT_NO_REPLACE_OBJECTS=1")
+		env = append(env, "GIT_NO_REPLACE_OBJECTS=1", "GIT_NO_LAZY_FETCH=1")
 	}
 	return append(env,
 		"GIT_TERMINAL_PROMPT=0",
@@ -87,12 +87,15 @@ type landingProof struct{}
 
 // ForLandingProof returns a context under which every git command reads
 // history as the repository's own objects record it: no replacement objects,
-// and none of the variables git names as repository-local
-// (`git rev-parse --local-env-vars`) that ChildEnv leaves in place.
+// none of the variables git names as repository-local
+// (`git rev-parse --local-env-vars`) that ChildEnv leaves in place, and no
+// lazy fetch of a missing object from a promisor remote.
 //
 // A local replacement, an alternate grafts file or an inherited shallow file
 // can graft unpublished work under a published commit, and a command that
-// deletes what it judged landed must not be shown that graph. It is opt-in
+// deletes what it judged landed must not be shown that graph. A lazy fetch
+// would let a lookup bring in what the command's own fetch did not, and would
+// write to a repository a read-only plan promised to leave alone. It is opt-in
 // because other commands have always read history the way the user's git
 // shows it.
 func ForLandingProof(ctx context.Context) context.Context {
@@ -112,6 +115,7 @@ var landingProofVariables = map[string]bool{
 	"GIT_NO_REPLACE_OBJECTS": true,
 	"GIT_REPLACE_REF_BASE":   true,
 	"GIT_SHALLOW_FILE":       true,
+	"GIT_NO_LAZY_FETCH":      true,
 }
 
 func withoutVariables(environ []string, names map[string]bool) []string {

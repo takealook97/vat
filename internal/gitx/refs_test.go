@@ -286,3 +286,44 @@ func TestDeleteRemoteBranchHonoursTheLease(t *testing.T) {
 		t.Error("remote branch survived")
 	}
 }
+
+func TestPartialCloneReadsEveryMarkerOfOne(t *testing.T) {
+	cases := []struct {
+		name string
+		key  string
+		val  string
+		want bool
+	}{
+		{"an ordinary clone", "", "", false},
+		{"a promisor remote", "remote.origin.promisor", "true", true},
+		{"a promisor set false", "remote.origin.promisor", "false", false},
+		{"the partial-clone extension", "extensions.partialclone", "origin", true},
+		{"a filter on a remote", "remote.origin.partialclonefilter", "blob:none", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Arrange
+			dir := newRepo(t)
+			if tc.key != "" {
+				run(t, dir, "config", tc.key, tc.val)
+			}
+
+			// Act
+			got, err := gitx.PartialClone(context.Background(), dir)
+
+			// Assert
+			if err != nil || got != tc.want {
+				t.Errorf("PartialClone = %v, %v; want %v", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestPartialCloneFailsOnAPromisorThatIsNotABoolean(t *testing.T) {
+	dir := newRepo(t)
+	run(t, dir, "config", "remote.origin.promisor", "maybe")
+
+	if _, err := gitx.PartialClone(context.Background(), dir); err == nil {
+		t.Error("an unreadable promisor value was taken as an answer")
+	}
+}

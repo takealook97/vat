@@ -139,7 +139,7 @@ func TestForLandingProofCoversEveryLocalVariableGitNames(t *testing.T) {
 	}
 	t.Setenv("PATH", bin)
 	kept := []string{"GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_IMPLICIT_WORK_TREE",
-		"GIT_GRAFT_FILE", "GIT_REPLACE_REF_BASE", "GIT_SHALLOW_FILE"}
+		"GIT_GRAFT_FILE", "GIT_REPLACE_REF_BASE", "GIT_SHALLOW_FILE", "GIT_NO_LAZY_FETCH"}
 	for _, name := range kept {
 		t.Setenv(name, "inherited")
 	}
@@ -164,7 +164,7 @@ func TestForLandingProofCoversEveryLocalVariableGitNames(t *testing.T) {
 			t.Errorf("a landing-proof command inherited %s", name)
 		}
 	}
-	for _, want := range []string{"GIT_NO_REPLACE_OBJECTS=1"} {
+	for _, want := range []string{"GIT_NO_REPLACE_OBJECTS=1", "GIT_NO_LAZY_FETCH=1"} {
 		if !slices.Contains(strictEnv, want) {
 			t.Errorf("a landing-proof command lacks %s", want)
 		}
