@@ -557,8 +557,11 @@ Removed with `git worktree remove <path>`, never `--force`.
   volume included, is `retained`: vat cannot tell whose it is. An engine that
   does not label anonymous volumes leaves them retained. A volume whose
   containers are already gone can no longer be placed, and shows only as a
-  coverage line. Each is re-inspected by ID before acting; no
-  force flag, no prune. The engine is chosen once, the way the docker command line
+  coverage line. Each is re-inspected by ID before acting, and
+  the project is placed again from that fresh inventory: one no longer wholly
+  inside the workspace, or whose containers can no longer be placed, has its
+  remaining items `blocked` and nothing more of it is removed. No force flag,
+  no prune. The engine is chosen once, the way the docker command line
   chooses it: `DOCKER_CONTEXT` when set, else `DOCKER_HOST`, else the current
   context. Every later docker command names that engine with `--host` and runs
   without `DOCKER_CONTEXT` or `DOCKER_HOST` in its environment, so the engine

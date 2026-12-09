@@ -15,10 +15,13 @@ type dockerPlan struct {
 	items    []Item
 	coverage []string
 	actions  []dockerAction
+	// roots are where an in-scope project's working directory may be.
+	roots []string
 }
 
 type dockerAction struct {
 	item     Item
+	project  string
 	resource dockerx.Resource
 	// allowed are the container IDs that may use the resource: the project's
 	// own, which go before it does.
@@ -51,8 +54,8 @@ func judgeDocker(ctx context.Context, ws *workspace.Workspace, client dockerx.Cl
 		plan.coverage = append(plan.coverage, dockerUnavailable(err))
 		return plan
 	}
-	roots := append([]string{ws.Root}, linked...)
-	projects := placeProjects(resources, roots)
+	plan.roots = append([]string{ws.Root}, linked...)
+	projects := placeProjects(resources, plan.roots)
 	names := make([]string, 0, len(projects))
 	for name := range projects {
 		names = append(names, name)
@@ -151,7 +154,7 @@ func (p *dockerPlan) judgeProject(name string, resources []dockerx.Resource, opt
 		item := Item{Kind: r.Kind, Name: label, State: state, Reason: reason}
 		p.items = append(p.items, item)
 		if state == StateRemovable {
-			p.actions = append(p.actions, dockerAction{item: item, resource: r, allowed: own})
+			p.actions = append(p.actions, dockerAction{item: item, project: name, resource: r, allowed: own})
 		}
 	}
 	sort.SliceStable(p.actions, func(a, b int) bool {
@@ -215,10 +218,14 @@ func (p *dockerPlan) apply(ctx context.Context, client dockerx.Client, _ Options
 		return nil
 	}
 	current := map[string]dockerx.Resource{}
+	var projects map[string]*placement
 	if resources, err := client.Inventory(ctx); err == nil {
 		for _, r := range resources {
 			current[r.Kind+"\x00"+r.ID] = r
 		}
+		// Placed again from what the engine holds now: a container of the
+		// same project can have appeared outside the workspace since the plan.
+		projects = placeProjects(resources, p.roots)
 	} else {
 		out := make([]Item, 0, len(p.actions))
 		for _, action := range p.actions {
@@ -236,6 +243,11 @@ func (p *dockerPlan) apply(ctx context.Context, client dockerx.Client, _ Options
 		}
 	}
 	for _, action := range p.actions {
+		if placed := projects[action.project]; placed == nil || !placed.inside || placed.outside {
+			out = append(out, withState(action.item, StateBlocked,
+				"its project is no longer wholly inside the workspace, so nothing more of it was removed"))
+			continue
+		}
 		r, ok := current[action.resource.Kind+"\x00"+action.resource.ID]
 		if !ok {
 			out = append(out, withState(action.item, StateRetained, "it was already gone"))

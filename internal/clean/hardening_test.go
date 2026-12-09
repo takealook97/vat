@@ -389,3 +389,23 @@ func TestOnlyVolumesThatSayWhoseTheyAreAreRemoved(t *testing.T) {
 		}
 	}
 }
+
+func TestAProjectThatLeftTheWorkspaceBeforeRemovalIsBlocked(t *testing.T) {
+	f := newFixture(t)
+	d := newFakeDocker(f.root)
+	later := append([]dockerx.Resource{}, d.resources...)
+	later = append(later, dockerx.Resource{Kind: "container", ID: "outside-ct", Project: "app",
+		WorkingDir: filepath.Join(f.base, "elsewhere")})
+	d.later = later
+
+	report := f.run(clean.Options{Apply: true, Data: true}, d)
+
+	for _, call := range d.calls {
+		if strings.HasPrefix(call, "stop ") || strings.HasPrefix(call, "rm ") {
+			t.Errorf("a removal ran for a project no longer in scope: %q", call)
+		}
+	}
+	if got := item(report, "container", "app/app-1"); got.State != clean.StateBlocked {
+		t.Errorf("app-1: %+v", got)
+	}
+}
