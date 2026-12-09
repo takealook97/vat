@@ -79,8 +79,10 @@ func bulkWrite(root string, report *bulkReport, outcome bulkOutcome, updated cha
 
 // printBulkReport writes the report as text or JSON. writtenWord names what
 // happened to a written record; without --apply the line says it would be.
-// nothing is the line printed when the report is empty.
-func printBulkReport(env *Env, report bulkReport, writtenWord, nothing, noun string) error {
+// nothing is the line printed when the report is empty. unit names what the
+// failure sentence counts: a record for one command, a return point for the
+// other, because that is what each of them writes.
+func printBulkReport(env *Env, report bulkReport, writtenWord, nothing, noun, unit string) error {
 	if env.JSON {
 		if err := emitJSON(env, report); err != nil {
 			return err
@@ -110,14 +112,14 @@ func printBulkReport(env *Env, report bulkReport, writtenWord, nothing, noun str
 			env.Printer.Hint("Nothing was written. Run again with --apply to write.")
 		}
 	}
-	return bulkFailure(env, report)
+	return bulkFailure(env, report, unit)
 }
 
 // bulkFailure is the findings error for a report that holds a conflicted or an
 // errored record, or nil. The summary sentence belongs to text output: under
 // --json the same facts are in the document, and the error message would be
 // printed to stdout after it, so the stream would no longer be one document.
-func bulkFailure(env *Env, report bulkReport) error {
+func bulkFailure(env *Env, report bulkReport, unit string) error {
 	conflicted, errored := len(report.Conflicted), len(report.Errored)
 	if conflicted == 0 && errored == 0 {
 		return nil
@@ -127,12 +129,12 @@ func bulkFailure(env *Env, report bulkReport) error {
 	}
 	switch {
 	case conflicted > 0 && errored > 0:
-		return findingsErrorf("%d record(s) changed while vat was writing and %d could not be written; run again",
-			conflicted, errored)
+		return findingsErrorf("%d %s changed while vat was writing and %d could not be written; run again",
+			conflicted, unit, errored)
 	case conflicted > 0:
-		return findingsErrorf("%d record(s) changed while vat was writing; run again", conflicted)
+		return findingsErrorf("%d %s changed while vat was writing; run again", conflicted, unit)
 	}
-	return findingsErrorf("%d record(s) could not be written", errored)
+	return findingsErrorf("%d %s could not be written", errored, unit)
 }
 
 // printNotApplicable prints one count line per reason, in a stable order.
@@ -232,7 +234,7 @@ func runChangesetRecordBulk(env *Env, set *flag.FlagSet, knowledge *changesetKno
 		}
 		bulkWrite(ws.Root, &report, outcome, changeset.WithKnowledge(record, nil, reason), snapshot.Bytes)
 	}
-	return printBulkReport(env, report, "settled", "No closed changeset before that date is unsettled.", "changeset(s)")
+	return printBulkReport(env, report, "settled", "No closed changeset before that date is unsettled.", "changeset(s)", "record(s)")
 }
 
 // parseCalendarDate reads a date strictly: time.Parse already refuses a day

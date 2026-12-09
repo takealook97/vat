@@ -1304,10 +1304,14 @@ directory is the top level of a repository of its own, so an empty `.git`
 directory is not cloned. A remote with `promisor` set, like a partial-clone
 filter, makes a clone partial, and the lookup runs with `GIT_NO_LAZY_FETCH=1`,
 so the preview fetches nothing. A record in which two participants share a name
-is skipped, because a write addresses a participant by name. Text prints a line
+is skipped and named, also when none of its return points is lost, because a write
+addresses a participant by name. Text prints a line
 for each skipped, written, conflicted, and failed participant and a count line
 per reason for the points it does not apply to (no return point recorded,
-already recorded, nothing lost). `--json` prints `applied` and the `written`,
+already recorded, nothing lost). It reports per return point, that is per
+changeset and participant, because that is what it writes: its count lines and
+the sentence that sums up a conflict or a failure count return points, not
+records. `--json` prints `applied` and the `written`,
 `skipped`, `conflicted`, `errored`, and `not_applicable` lists, each item naming
 the changeset and the participant. The comparison and its limit are those of
 `record --closed-before`, and so is the `--json` stream: one document and nothing

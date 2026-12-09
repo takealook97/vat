@@ -174,7 +174,7 @@ func runChangesetRollbackLost(ctx context.Context, env *Env, args []string) erro
 		}
 		rollbackLostRecord(ctx, ws, &report, snapshot, reason, *apply)
 	}
-	return printBulkReport(env, report, "recorded", "No recorded return point is missing from this clone.", "return point(s)")
+	return printBulkReport(env, report, "recorded", "No recorded return point is missing from this clone.", "return point(s)", "return point(s)")
 }
 
 // rollbackLostRecord judges every participant of one readable record and, with apply,
@@ -209,21 +209,24 @@ func rollbackLostRecord(ctx context.Context, ws *workspace.Workspace, report *bu
 			updated = changeset.WithParticipant(updated, participant)
 		}
 	}
+	// A duplicated name is named whether or not anything here is lost: the
+	// person editing the record needs to know it cannot be settled by name.
+	if name := duplicateName(snapshot.Set.Repositories); name != "" {
+		if len(lost) == 0 {
+			lost = []bulkOutcome{{ID: snapshot.ID, Participant: name}}
+		}
+		for _, outcome := range lost {
+			outcome.Reason = duplicateNameReason
+			report.Skipped = append(report.Skipped, outcome)
+		}
+		return
+	}
 	if len(lost) == 0 {
 		return
 	}
-	reasonSkip := ""
-	switch {
-	case hasDuplicateName(snapshot.Set.Repositories):
-		// The update helper addresses a participant by name, so a write could
-		// land on the entry that was not judged.
-		reasonSkip = "two participants share a name, so the write could land on the wrong one; edit the record by hand"
-	case !snapshot.Canonical():
-		reasonSkip = notCanonicalRollbackLostReason
-	}
-	if reasonSkip != "" {
+	if !snapshot.Canonical() {
 		for _, outcome := range lost {
-			outcome.Reason = reasonSkip
+			outcome.Reason = notCanonicalRollbackLostReason
 			report.Skipped = append(report.Skipped, outcome)
 		}
 		return
@@ -247,13 +250,19 @@ func rollbackLostRecord(ctx context.Context, ws *workspace.Workspace, report *bu
 	}
 }
 
-func hasDuplicateName(participants []changeset.Participant) bool {
+// duplicateNameReason is why a record with two participants of one name is not
+// written: the update helper addresses a participant by name, so a write could
+// land on the entry that was not judged.
+const duplicateNameReason = "two participants share a name, so the write could land on the wrong one; edit the record by hand"
+
+// duplicateName returns the first name two participants share, or "".
+func duplicateName(participants []changeset.Participant) string {
 	seen := make(map[string]bool, len(participants))
 	for _, participant := range participants {
 		if seen[participant.Name] {
-			return true
+			return participant.Name
 		}
 		seen[participant.Name] = true
 	}
-	return false
+	return ""
 }

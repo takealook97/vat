@@ -202,3 +202,49 @@ func TestRollbackLostJudgesAClonedRepositoryWhosePathEndsInASpace(t *testing.T) 
 		t.Fatalf("exit %d, report = %+v", code, report)
 	}
 }
+
+func TestRollbackLostNamesARecordWithDuplicateParticipantsEvenWhenNothingIsLost(t *testing.T) {
+	// Arrange
+	h := adoptedFixture(t, "payments")
+	head := strings.TrimSpace(gitOutput(t, h.path("payments"), "rev-parse", "HEAD"))
+	saveRecord(t, h, "CS-0001",
+		changeset.Participant{Name: "payments", RollbackPoint: head},
+		changeset.Participant{Name: "payments", RollbackPoint: head})
+
+	// Act
+	var report bulkReport
+	code := h.runJSON(&report, "changeset", "rollback-lost", "--reason", "attested", "--apply")
+
+	// Assert
+	if code != ExitOK || len(report.Written) != 0 {
+		t.Fatalf("exit %d, report = %+v", code, report)
+	}
+	if !strings.Contains(reasonOf(report.Skipped, "CS-0001", "payments"), "share a name") {
+		t.Fatalf("the record is not named: %+v", report)
+	}
+}
+
+func TestRollbackLostCountsAConflictInReturnPointsNotRecords(t *testing.T) {
+	// Arrange: one record, two lost return points, and the record changes
+	// between the read and the write.
+	h := adoptedFixture(t, "payments", "ledger")
+	saveRecord(t, h, "CS-0001",
+		changeset.Participant{Name: "payments", RollbackPoint: missingPoint},
+		changeset.Participant{Name: "ledger", RollbackPoint: missingPoint})
+	onGuardedSave(t, func(id string) {
+		if err := os.Remove(h.path(changeset.Path(id))); err != nil {
+			t.Error(err)
+		}
+	})
+
+	// Act
+	code, output := h.run("changeset", "rollback-lost", "--reason", "attested", "--apply")
+
+	// Assert
+	if code != ExitFindings || !strings.Contains(output, "2 return point(s) changed while vat was writing; run again") {
+		t.Fatalf("exit %d, output:\n%s", code, output)
+	}
+	if strings.Contains(output, "2 record(s)") {
+		t.Fatalf("two return points of one record were counted as two records:\n%s", output)
+	}
+}
