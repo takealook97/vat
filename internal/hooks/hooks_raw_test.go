@@ -50,3 +50,35 @@ func TestAHooksPathWithATrailingSpaceIsNotTheDirectoryWithout(t *testing.T) {
 		t.Errorf("a worktree value with a trailing space was not reported as an override: %+v", report.Items)
 	}
 }
+
+// The finding for a hooks path that changed after vat set it must still say
+// which scope git obeys, or the person editing the local value is told to fix
+// a setting that was never the one in effect.
+func TestAnEditedLocalHooksPathStillNamesTheScopeThatWins(t *testing.T) {
+	ctx := context.Background()
+	dir := newRepo(t)
+	if _, err := Install(ctx, Options{Root: dir}); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, dir, "config", "--local", PathSetByKey, PathSetByValue)
+	runGit(t, dir, "config", "--local", "core.hooksPath", "local-hooks")
+	runGit(t, dir, "config", "--local", "extensions.worktreeConfig", "true")
+	runGit(t, dir, "config", "--worktree", "core.hooksPath", "worktree-hooks")
+
+	report, err := Check(ctx, Options{Root: dir})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	var detail string
+	for _, item := range report.Items {
+		if item.Subject == "core.hooksPath" && item.Level == LevelWarn {
+			detail = item.Detail
+		}
+	}
+	for _, want := range []string{TrackedHooksDir, "local-hooks", "worktree-hooks", "worktree"} {
+		if !strings.Contains(detail, want) {
+			t.Errorf("the finding %q does not mention %q", detail, want)
+		}
+	}
+}

@@ -70,3 +70,29 @@ func readHooksPath(ctx context.Context, dir string) (string, error) {
 	}
 	return rest[:end], nil
 }
+
+// EffectiveConfigScope reads key as git resolves it and names the scope the
+// winning value comes from: "system", "global", "local", "worktree" or
+// "command". The value is exact, as for EffectiveConfig.
+func EffectiveConfigScope(ctx context.Context, dir, key string) (value, scope string, set bool, err error) {
+	out, err := Run(ctx, dir, "config", "-z", "--show-scope", "--get-regexp", "^"+regexp.QuoteMeta(canonicalKey(key))+"$")
+	if err != nil {
+		if exitCode(err) == configKeyMissing {
+			return "", "", false, nil
+		}
+		return "", "", false, err
+	}
+	// Each entry is "scope NUL key NL value NUL"; the last entry wins.
+	fields := strings.Split(out, "\x00")
+	if len(fields) < 2 {
+		return "", "", false, fmt.Errorf("git config printed no scope for %s: %q", key, out)
+	}
+	if fields[len(fields)-1] == "" {
+		fields = fields[:len(fields)-1]
+	}
+	if len(fields) < 2 {
+		return "", "", false, fmt.Errorf("git config printed no scope for %s: %q", key, out)
+	}
+	_, value, _ = strings.Cut(fields[len(fields)-1], "\n")
+	return value, fields[len(fields)-2], true, nil
+}

@@ -422,25 +422,40 @@ func checkMarkers(ctx context.Context, report *Report, repositories []Repository
 			report.add(repo.Name, hooksPathKey, LevelWarn, err.Error())
 			continue
 		}
-		if value != TrackedHooksDir {
-			report.add(repo.Name, hooksPathKey, LevelWarn,
-				fmt.Sprintf("vat set it to .githooks and it is now %q", value))
-			continue
-		}
-		// The local value is the one vat set, but a worktree, command-line or
-		// environment scope can override it, and git obeys the effective one.
-		effective, _, err := gitx.EffectiveConfig(ctx, repo.Dir, hooksPathKey)
+		// Git obeys the effective value, whatever the local file now says, so
+		// the scope that wins is named whether or not the local value is the
+		// one vat set.
+		effective, scope, _, err := gitx.EffectiveConfigScope(ctx, repo.Dir, hooksPathKey)
 		if err != nil {
 			report.add(repo.Name, hooksPathKey, LevelWarn, err.Error())
 			continue
 		}
-		if effective != value {
+		override := overrideNote(value, effective, scope)
+		switch {
+		case value != TrackedHooksDir:
 			report.add(repo.Name, hooksPathKey, LevelWarn,
-				fmt.Sprintf("vat set .githooks in the local config, and another scope overrides it with %q", effective))
-			continue
+				fmt.Sprintf("vat set it to .githooks and it is now %q%s", value, override))
+		case override != "":
+			report.add(repo.Name, hooksPathKey, LevelWarn,
+				"vat set .githooks in the local config"+override)
+		default:
+			report.add(repo.Name, hooksPathKey, LevelOK, ".githooks, as vat set it")
 		}
-		report.add(repo.Name, hooksPathKey, LevelOK, ".githooks, as vat set it")
 	}
+}
+
+// overrideNote says which scope's value git runs when it is not the local one,
+// or "" when the local value is the effective one.
+func overrideNote(local, effective, scope string) string {
+	if effective == local {
+		return ""
+	}
+	if scope == "" || scope == "local" {
+		scope = "another scope"
+	} else {
+		scope = "the " + scope + " config"
+	}
+	return fmt.Sprintf(", and %s overrides it with %q", scope, effective)
 }
 
 // Remove undoes install where nobody changed what it wrote, and reports the
