@@ -455,6 +455,10 @@ func checkTrustPolicy(ws *workspace.Workspace) []Finding {
 // rule that cries wolf is worse than no rule.
 func checkUnreferencedBrain(ws *workspace.Workspace) []Finding {
 	declared, hasBrain := ws.BrainPath()
+	brainCommon := ""
+	if hasBrain {
+		brainCommon = brainGitCommonDir(declared)
+	}
 	var findings []Finding
 
 	// `vat brain init <directory>` writes wherever it is pointed, including
@@ -485,6 +489,9 @@ func checkUnreferencedBrain(ws *workspace.Workspace) []Finding {
 		if !fsx.Exists(filepath.Join(path, brain.MarkerFile)) {
 			return nil
 		}
+		if brainCommon != "" && brainGitCommonDir(path) == brainCommon {
+			return fs.SkipDir
+		}
 		rel := ws.Rel(path)
 		fix := fmt.Sprintf("vat brain adopt %s", rel)
 		if _, governed := ws.Manifest.Find(rel); !governed {
@@ -506,6 +513,27 @@ func checkUnreferencedBrain(ws *workspace.Workspace) []Finding {
 		})
 	}
 	return findings
+}
+
+// brainGitCommonDir identifies an exact worktree root by its resolved Git common directory.
+func brainGitCommonDir(dir string) string {
+	ctx := context.Background()
+	top, err := gitx.Run(ctx, dir, "rev-parse", "--show-toplevel")
+	if err != nil || !sameDirectory(top, dir) {
+		return ""
+	}
+	common, err := gitx.Run(ctx, dir, "rev-parse", "--git-common-dir")
+	if err != nil {
+		return ""
+	}
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(dir, common)
+	}
+	resolved, err := filepath.EvalSymlinks(common)
+	if err != nil {
+		return ""
+	}
+	return resolved
 }
 
 // ruleUnreferencedBrain names the rule the walk below reports at each of its
