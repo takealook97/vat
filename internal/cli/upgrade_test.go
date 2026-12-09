@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -59,5 +61,43 @@ func TestTheBrewUpgradeNamesTheTapInFull(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(args, " "), "takealook97/tap/vat") {
 		t.Errorf("args = %v; they do not name the tap the formula comes from", args)
+	}
+}
+
+// A Homebrew or `go install` binary is often reached through a link on PATH
+// whose own directory says nothing about the installer. Classifying the link's
+// path instead of its target reports a recognisable install as unknown.
+func TestUpgradeResolvesASymlinkedBinary(t *testing.T) {
+	// Arrange
+	base := t.TempDir()
+	target := filepath.Join(base, "go", "bin", "vat")
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if err := os.WriteFile(target, []byte("binary"), 0o755); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	linkDir := filepath.Join(base, "links")
+	if err := os.MkdirAll(linkDir, 0o755); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	link := filepath.Join(linkDir, "vat")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("this platform cannot create a symbolic link here: %v", err)
+	}
+
+	// Act
+	name, _, ok := upgradeCommandFor(resolveExecutable(link))
+
+	// Assert
+	if !ok || name != "go" {
+		t.Errorf("a link to %s was classified as %q (recognised %v), want go", target, name, ok)
+	}
+}
+
+func TestUpgradeClassifiesAnUnresolvablePathAsGiven(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "go", "bin", "vat")
+	if got := resolveExecutable(missing); got != missing {
+		t.Errorf("resolveExecutable(%q) = %q, want the path unchanged", missing, got)
 	}
 }

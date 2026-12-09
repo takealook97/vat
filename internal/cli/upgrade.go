@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -86,7 +87,7 @@ is reported with the release to fetch, and nothing is run.`,
 			if err != nil {
 				return fmt.Errorf("locate this binary: %w", err)
 			}
-			name, arguments, ok := upgradeCommandFor(executable)
+			name, arguments, ok := upgradeCommandFor(resolveExecutable(executable))
 			if !ok {
 				env.Printer.Status(ui.LevelInfo, executable,
 					"vat cannot tell how this was installed, so it will not guess")
@@ -137,6 +138,17 @@ func upgradeCommandFor(executable string) (string, []string, bool) {
 	default:
 		return "", nil, false
 	}
+}
+
+// resolveExecutable follows symbolic links so the installer is judged by where
+// the binary lives, not by the link on PATH that reached it. A path that cannot
+// be resolved is classified as given: guessing a different one would be worse.
+func resolveExecutable(executable string) string {
+	resolved, err := filepath.EvalSymlinks(executable)
+	if err != nil {
+		return executable
+	}
+	return resolved
 }
 
 // latestRelease reads the tag of the newest published release.
