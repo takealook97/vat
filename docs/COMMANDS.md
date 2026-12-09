@@ -510,7 +510,10 @@ What it removes, each only when every condition holds:
 - **A linked worktree**: not the main worktree, the root, a governed repository's
   path, or the directory the command runs in; not locked; its HEAD (branch or
   detached) has landed; `git status --untracked-files=all
-  --ignore-submodules=none` is empty; no operation in progress. One holding
+  --ignore-submodules=none` is empty; no operation in progress; its index
+  marks no path assume-unchanged, and no skip-worktree path exists on disk
+  (status cannot see an edit under either, so such a tree is `blocked`; a sparse
+  checkout whose skipped paths are absent is unaffected). One holding
   ignored files is `held` without `--data`; the report gives their count, never
   their names. Removed with `git worktree remove <path>`, never `--force`.
 - **A local branch**: not protected, not checked out in a worktree that stays,

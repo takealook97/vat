@@ -225,6 +225,10 @@ func (p *repoPlan) judgeLinkedTree(
 		p.add(KindWorktree, name, StateUnlanded, "a "+op+" is in progress")
 		return false
 	}
+	if reason := hiddenFromStatus(ctx, tree.Path); reason != "" {
+		p.add(KindWorktree, name, StateBlocked, reason)
+		return false
+	}
 	if blocked != "" {
 		p.add(KindWorktree, name, StateBlocked, blocked)
 		return false
@@ -254,6 +258,21 @@ func (p *repoPlan) judgeLinkedTree(
 	item := p.add(KindWorktree, name, StateRemovable, reason)
 	p.worktrees = append(p.worktrees, worktreeAction{item: item, path: tree.Path})
 	return true
+}
+
+// hiddenFromStatus returns why the index keeps status from seeing every
+// change in dir, or "". An edit under assume-unchanged or skip-worktree is
+// invisible to the status check and to git's own refusal to remove a dirty
+// tree, so nothing else here would stop its deletion.
+func hiddenFromStatus(ctx context.Context, dir string) string {
+	n, err := gitx.HiddenIndexEntries(ctx, dir)
+	switch {
+	case err != nil:
+		return "could not read the index: " + gitx.Redact(err.Error())
+	case n > 0:
+		return fmt.Sprintf("its index hides %d paths from status (assume-unchanged or skip-worktree)", n)
+	}
+	return ""
 }
 
 func (p *repoPlan) protectedPath(dir string) bool {
@@ -478,6 +497,9 @@ func (p *repoPlan) removeWorktree(ctx context.Context, action worktreeAction, op
 	item := action.item
 	if n, err := gitx.WorkingTreeEntries(ctx, action.path); err != nil || n > 0 {
 		return withState(item, StateBlocked, "it changed after it was judged")
+	}
+	if reason := hiddenFromStatus(ctx, action.path); reason != "" {
+		return withState(item, StateBlocked, reason)
 	}
 	// git deletes ignored files with the directory, without --force, so this
 	// recheck is the only thing standing between them and removal.

@@ -126,3 +126,33 @@ func RemoveWorktree(ctx context.Context, dir, path string) error {
 	_, err := Run(ctx, dir, "worktree", "remove", "--", path)
 	return err
 }
+
+// HiddenIndexEntries counts the paths in dir's index that `git status` does
+// not look at: every assume-unchanged entry, and every skip-worktree entry
+// whose file exists in the working tree. Names are never returned.
+//
+// Status trusts both bits, so an edit under either is invisible to it and to
+// a non-forced `git worktree remove`. A sparse checkout's skipped paths are
+// absent from disk and hide nothing.
+func HiddenIndexEntries(ctx context.Context, dir string) (int, error) {
+	out, err := runRaw(ctx, dir, "ls-files", "-v", "-z")
+	if err != nil {
+		return 0, err
+	}
+	count := 0
+	for _, entry := range strings.Split(string(out), "\x00") {
+		if len(entry) < 3 || entry[1] != ' ' {
+			continue
+		}
+		tag, name := entry[0], entry[2:]
+		switch {
+		case tag >= 'a' && tag <= 'z':
+			count++
+		case tag == 'S':
+			if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(name))); err == nil {
+				count++
+			}
+		}
+	}
+	return count, nil
+}
