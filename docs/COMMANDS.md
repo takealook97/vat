@@ -529,11 +529,13 @@ repository whose common directory has a non-empty `info/grafts` file has its git
 items `blocked`.
 
 Every git command clean runs also sets `GIT_NO_LAZY_FETCH=1`. A partial clone,
-one where any remote has `promisor` true or a `partialclonefilter`, or where
-`extensions.partialclone` is set, is not judged at all: a lookup there could
+one where any remote has `promisor` true or a `partialclonefilter` key, or where
+an `extensions.partialclone` key is present (an empty value counts), read in the
+main worktree and in every linked worktree because a worktree can carry its own
+configuration, is not judged at all: a lookup there could
 fetch a missing object, and a Git too old to know that variable would. Its
-trees, worktrees and branches are listed as `blocked` from refs alone, in the
-plan and in apply, and it is never fetched.
+trees, worktrees, branches and an existing stash are listed as `blocked` from
+refs alone, in the plan and in apply, and it is never fetched.
 
 | Flag | Effect |
 | --- | --- |

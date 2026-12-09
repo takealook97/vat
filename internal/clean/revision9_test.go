@@ -2,6 +2,8 @@ package clean_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -79,5 +81,82 @@ func assertInventoryBeforeEachRemoval(t *testing.T, calls []string) {
 			t.Errorf("%q without an inventory right before it: %v", call, calls)
 		}
 		previous = call
+	}
+}
+
+// With extensions.worktreeConfig a linked worktree carries its own settings,
+// and one of them can make the repository a partial clone there alone.
+func TestAPromisorSetInOneLinkedWorktreeBlocksTheRepositoryBeforeAnyFetch(t *testing.T) {
+	f := newFixture(t)
+	tree := f.worktree("tree", "", "main")
+	git(t, f.root, "config", "extensions.worktreeConfig", "true")
+	git(t, tree, "config", "--worktree", "remote.origin.promisor", "true")
+	f.publish()
+	before := snapshot(t, f.root)
+
+	plan := f.run(clean.Options{}, nil)
+	seen := false
+	for _, it := range plan.Items {
+		if it.Kind != clean.KindWorktree {
+			continue
+		}
+		seen = true
+		if it.State != clean.StateBlocked || !strings.Contains(it.Reason, "partial clone") {
+			t.Errorf("plan: %+v", it)
+		}
+	}
+	if !seen {
+		t.Errorf("the linked worktree is not in the plan: %+v", plan.Items)
+	}
+
+	f.run(clean.Options{Apply: true}, nil)
+
+	if _, err := os.Stat(tree); err != nil {
+		t.Errorf("the linked worktree was removed: %v", err)
+	}
+	if after := snapshot(t, f.root); after != before {
+		t.Errorf("clean fetched or changed refs:\n%s\n--\n%s", before, after)
+	}
+}
+
+// A key that is present counts, its value empty or not.
+func TestAnEmptyPartialCloneKeyStillCounts(t *testing.T) {
+	for _, key := range []string{"extensions.partialclone", "remote.origin.partialclonefilter"} {
+		t.Run(key, func(t *testing.T) {
+			f := newFixture(t)
+			f.topic("done")
+			f.land("done")
+			git(t, f.root, "config", key, "")
+			f.publish()
+
+			plan := f.run(clean.Options{}, nil)
+			if got := item(plan, clean.KindBranch, "done"); got.State != clean.StateBlocked ||
+				!strings.Contains(got.Reason, "partial clone") {
+				t.Errorf("plan: done %+v", got)
+			}
+			f.run(clean.Options{Apply: true}, nil)
+			if !hasRef(f.root, "refs/heads/done") {
+				t.Error("the branch was removed")
+			}
+			if _, err := os.Stat(filepath.Join(f.root, ".git", "FETCH_HEAD")); err == nil {
+				t.Error("clean fetched")
+			}
+		})
+	}
+}
+
+func TestAStashInABlockedRepositoryIsStillListed(t *testing.T) {
+	f := newFixture(t)
+	if err := os.WriteFile(filepath.Join(f.root, "README.md"), []byte("edited\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, f.root, "stash", "push", "--quiet")
+	git(t, f.root, "config", "remote.origin.promisor", "true")
+
+	report := f.run(clean.Options{}, nil)
+
+	got := item(report, clean.KindStash, "stash")
+	if got.State != clean.StateBlocked || !strings.Contains(got.Reason, "partial clone") {
+		t.Errorf("stash: %+v in %+v", got, report.Items)
 	}
 }

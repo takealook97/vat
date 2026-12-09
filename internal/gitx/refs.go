@@ -255,8 +255,8 @@ func HasCommit(ctx context.Context, dir, rev string) bool {
 }
 
 // PartialClone reports whether the repository is a partial clone: a remote
-// with promisor set or a partial-clone filter configured, or
-// extensions.partialclone set. In such a repository looking up a missing
+// with promisor set, a partial-clone filter key present, or the
+// extensions.partialclone key present. In such a repository looking up a missing
 // object can fetch it from the remote, so a read is no longer local.
 func PartialClone(ctx context.Context, dir string) (bool, error) {
 	promisors, err := configValues(ctx, dir, "--type=bool", `^remote\..*\.promisor$`)
@@ -272,12 +272,21 @@ func PartialClone(ctx context.Context, dir string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	for _, value := range set {
-		if value != "" {
-			return true, nil
-		}
+	// Presence is what counts, an empty value included: git's own reading of
+	// an empty filter or extension differs between versions, and a version
+	// that takes it as set fetches lazily.
+	return len(set) > 0, nil
+}
+
+// HasStash reports whether the repository at dir has a stash. It reads the
+// ref alone, never the stash commits, so it is safe in a partial clone where
+// reading a missing object fetches it.
+func HasStash(ctx context.Context, dir string) (bool, error) {
+	out, err := runRaw(ctx, dir, "for-each-ref", "--format=%(refname)", "refs/stash")
+	if err != nil {
+		return false, err
 	}
-	return false, nil
+	return strings.TrimSpace(string(out)) != "", nil
 }
 
 // configValues returns the values of every key matching pattern, none when

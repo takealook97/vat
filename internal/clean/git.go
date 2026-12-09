@@ -175,13 +175,35 @@ func grafted(ctx context.Context, dir string) string {
 // lazyFetching returns why a lookup in the repository could fetch, or "".
 // Every command clean runs asks git not to fetch lazily; the configuration is
 // read as well because a git too old to know that variable fetches anyway.
+//
+// It is read in the main worktree and in every linked one: with
+// extensions.worktreeConfig a worktree can carry its own setting, and a
+// status read or a removal check in that worktree would follow it.
 func lazyFetching(ctx context.Context, dir string) string {
-	partial, err := gitx.PartialClone(ctx, dir)
-	switch {
-	case err != nil:
-		return "could not read whether it is a partial clone, so nothing here was judged or fetched"
-	case partial:
-		return "it is a partial clone, where a lookup could fetch from the remote, so nothing here was judged or fetched"
+	const unread = "could not read whether it is a partial clone, so nothing here was judged or fetched"
+	dirs := []string{dir}
+	trees, err := gitx.Worktrees(ctx, dir)
+	if err != nil {
+		return unread
+	}
+	for _, tree := range trees {
+		// A missing directory carries no configuration of its own to read.
+		if tree.Bare || tree.Prunable {
+			continue
+		}
+		if _, statErr := os.Stat(tree.Path); statErr != nil {
+			continue
+		}
+		dirs = append(dirs, tree.Path)
+	}
+	for _, d := range dirs {
+		partial, err := gitx.PartialClone(ctx, d)
+		switch {
+		case err != nil:
+			return unread
+		case partial:
+			return "it is a partial clone, where a lookup could fetch from the remote, so nothing here was judged or fetched"
+		}
 	}
 	return ""
 }
@@ -284,6 +306,11 @@ func (p *repoPlan) blockUnread(ctx context.Context, ws *workspace.Workspace, rea
 		for _, b := range branches {
 			p.add(KindBranch, b.Name, StateBlocked, reason)
 		}
+	}
+	// A stash is never removed, but a report without it would read as if
+	// there were none.
+	if has, err := gitx.HasStash(ctx, p.repo.dir); err == nil && has {
+		p.add(KindStash, "stash", StateBlocked, reason)
 	}
 	p.coverage = append(p.coverage, p.repo.name+": "+reason)
 }
