@@ -529,7 +529,9 @@ What it removes, each only when every condition holds:
   (status cannot see an edit under either, so such a tree is `blocked`; a sparse
   checkout whose skipped paths are absent is unaffected). One holding
   ignored files is `held` without `--data`; the report gives their count, never
-  their names. Removed with `git worktree remove <path>`, never `--force`.
+  their names. Right before removal its status, ignored files, index flags and
+HEAD are read again; a HEAD other than the one inspected makes it `blocked`.
+Removed with `git worktree remove <path>`, never `--force`.
 - **A local branch**: not protected, not checked out in a worktree that stays,
   and landed. Strictly behind the target, it goes. Level with the target, it
   goes only when its reflog shows it moved or its upstream is `<remote>/<same

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/takealook97/vat/internal/clean"
+	"github.com/takealook97/vat/internal/dockerx"
 )
 
 func TestAnIndexThatHidesPathsFromStatusBlocksTheWorktree(t *testing.T) {
@@ -185,5 +186,27 @@ func TestAGraftsFileBlocksTheRepository(t *testing.T) {
 	}
 	if !hasRef(f.root, "refs/heads/topic") {
 		t.Error("a branch was removed under a grafts file")
+	}
+}
+
+func TestAWorktreeWhoseHeadMovedAfterThePlanSurvives(t *testing.T) {
+	f := newFixture(t)
+	unpublished := f.topic("topic")
+	tree := f.worktree("tree", "", "main")
+	d := &fakeDocker{endpoint: dockerx.Endpoint{Local: true}}
+	d.onInventory = func(n int) {
+		if n == 1 {
+			git(t, tree, "checkout", "--quiet", "--detach", unpublished)
+		}
+	}
+
+	report := f.run(clean.Options{Apply: true}, d)
+
+	if got := item(report, clean.KindWorktree, "../tree"); got.State != clean.StateBlocked ||
+		!strings.Contains(got.Reason, "HEAD changed") {
+		t.Errorf("tree: %+v", got)
+	}
+	if _, err := os.Stat(tree); err != nil {
+		t.Errorf("the worktree was removed: %v", err)
 	}
 }

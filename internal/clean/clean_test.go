@@ -446,6 +446,10 @@ type fakeDocker struct {
 	failOn    string
 	calls     []string
 	removed   []string
+	// onInventory runs before each inventory is returned, with its count.
+	onInventory func(n int)
+	// later, when set, is the inventory from the second call on.
+	later []dockerx.Resource
 }
 
 func newFakeDocker(root string) *fakeDocker {
@@ -464,6 +468,18 @@ func newFakeDocker(root string) *fakeDocker {
 func (d *fakeDocker) Endpoint(context.Context) (dockerx.Endpoint, error) { return d.endpoint, d.err }
 func (d *fakeDocker) Inventory(context.Context) ([]dockerx.Resource, error) {
 	d.calls = append(d.calls, "inventory")
+	n := 0
+	for _, call := range d.calls {
+		if call == "inventory" {
+			n++
+		}
+	}
+	if d.onInventory != nil {
+		d.onInventory(n)
+	}
+	if n > 1 && d.later != nil {
+		d.resources, d.later = d.later, nil
+	}
 	return d.resources, nil
 }
 func (d *fakeDocker) Stop(_ context.Context, id string) error {

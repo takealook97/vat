@@ -172,6 +172,8 @@ func (l landing) landed(ctx context.Context, dir, tip string) (bool, error) {
 type worktreeAction struct {
 	item Item
 	path string
+	// head is the commit the landing proof was made for.
+	head string
 }
 
 type branchAction struct {
@@ -358,7 +360,7 @@ func (p *repoPlan) judgeLinkedTree(
 		reason += fmt.Sprintf(", with %d ignored files", ignored)
 	}
 	item := p.add(KindWorktree, name, StateRemovable, reason)
-	p.worktrees = append(p.worktrees, worktreeAction{item: item, path: tree.Path})
+	p.worktrees = append(p.worktrees, worktreeAction{item: item, path: tree.Path, head: tree.Head})
 	return true
 }
 
@@ -608,6 +610,12 @@ func (p *repoPlan) removeWorktree(ctx context.Context, action worktreeAction, op
 	// recheck is the only thing standing between them and removal.
 	if n, err := gitx.IgnoredFiles(ctx, action.path); err != nil || (n > 0 && !opts.Data) {
 		return withState(item, StateBlocked, "it changed after it was judged")
+	}
+	// A clean tree can still have moved to a commit that never landed, and git
+	// removes a clean detached tree without a word. Read last, so the window
+	// before the removal is as short as this side can make it.
+	if head, err := gitx.Run(ctx, action.path, "rev-parse", "--verify", "HEAD"); err != nil || head != action.head {
+		return withState(item, StateBlocked, "its HEAD changed since it was inspected")
 	}
 	if err := gitx.RemoveWorktree(ctx, p.repo.dir, action.path); err != nil {
 		return withState(item, StateFailed, gitx.Redact(err.Error()))
