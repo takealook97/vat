@@ -334,6 +334,14 @@ written through, and counts as such a form. The widening keeps the file's
 permission bits. If the
 widening itself fails to write, the steps after it do not run.
 
+A `requires.vat` range is what names the older binaries repair must stay
+readable by. On a workspace with no range, repair rebuilds the brain
+projections in this binary's format, as `vat brain build` does. A binary older
+than 0.8.0, whose projection format predates the current one, then reports
+`brain/generated-drift` on those projections until it rebuilds them. Setting
+`requires.vat` is the remedy: once a range admits a binary, repair writes
+nothing that binary cannot read.
+
 `--check` writes nothing, creates no lock file and no `.vat/` directory, and
 lists what each step would change. When a brain record would change, the
 projection step reports one entry saying the projections are rebuilt after
