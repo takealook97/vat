@@ -1370,10 +1370,13 @@ still recognised.
 After a successful install, vat finds the new binary where the installer put
 it, `go env GOBIN` or else the first `GOPATH` entry's `bin` for `go install`,
 and `brew --prefix`'s `bin` for Homebrew, never through PATH, which can name a
-different vat. It runs that binary's `version`, and only when that reports a
-version newer than the running one and the current directory is inside a
-workspace does it run that binary's `vat repair` there, from the same working
-directory, with `--quiet` passed on. Otherwise it prints
+different vat. It resolves that path's symbolic links once and uses the
+resolved path for both calls that follow. It runs that binary's
+`version --short`, and only when that answers a bare version newer than the
+running one and the current directory is inside a workspace does it run that
+binary's `vat repair` there, from the same working directory, with `--quiet`
+passed on. A binary that fails `version --short` or answers anything but a
+version is not newer. Otherwise it prints
 `run vat repair in each workspace`. A failed repair is reported apart from the
 install, which still succeeded, and exits `1`.
 

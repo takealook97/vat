@@ -11,12 +11,14 @@ import (
 	"testing"
 
 	"github.com/takealook97/vat/internal/ui"
+	"github.com/takealook97/vat/internal/version"
 )
 
 // fakeInstall stands in for the network, the installer and the new binary.
 type fakeInstall struct {
 	gobin        string // where `go env GOBIN` says binaries go
-	version      string // what the installed binary's `version` prints
+	version      string // what the installed binary's `version --short` prints
+	shortFails   bool   // the installed binary does not answer `version --short`
 	installFails bool
 	repairFails  bool
 	calls        [][]string
@@ -35,6 +37,13 @@ func (f *fakeInstall) run(_ context.Context, dir, name string, args ...string) (
 	case name == "go" && strings.Join(args, " ") == "env GOBIN":
 		return []byte(f.gobin + "\n"), nil
 	case len(args) == 1 && args[0] == "version":
+		// The plain form is the build identity a real binary prints; a parser
+		// that reads it instead of the short form must fail these tests.
+		return []byte("vat " + f.version + " (commit 0123456789ab, built 2026-12-01, linux/amd64, go1.27.2)\n"), nil
+	case len(args) == 2 && args[0] == "version" && args[1] == "--short":
+		if f.shortFails {
+			return []byte("flag provided but not defined: -short"), errors.New("exit status 2")
+		}
 		return []byte(f.version + "\n"), nil
 	case len(args) > 0 && args[len(args)-1] == "repair":
 		if f.repairFails {
@@ -116,8 +125,12 @@ func TestUpgradeRunsTheVerifiedBinarysRepairOnce(t *testing.T) {
 		if code != ExitOK || len(repairs) != 1 {
 			t.Fatalf("exit %d, repairs %q\n%s", code, repairs, output)
 		}
-		if repairs[0][0] != installed {
-			t.Errorf("ran %s, want the installer's destination %s", repairs[0][0], installed)
+		want, err := filepath.EvalSymlinks(installed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if repairs[0][0] != want {
+			t.Errorf("ran %s, want the installer's destination %s", repairs[0][0], want)
 		}
 		if quiet != (repairs[0][1] == "--quiet") {
 			t.Errorf("quiet=%v, repair args %q", quiet, repairs[0])
@@ -125,6 +138,71 @@ func TestUpgradeRunsTheVerifiedBinarysRepairOnce(t *testing.T) {
 		if got := fake.dirs[len(fake.dirs)-1]; got != h.root {
 			t.Errorf("repair ran in %s, want the unchanged working directory %s", got, h.root)
 		}
+	}
+}
+
+func TestUpgradeAsksTheResolvedBinaryOnceAndRunsThatPath(t *testing.T) {
+	h := adoptedFixture(t)
+	fake, installed := setUpUpgrade(t, "v0.9.1")
+	target := filepath.Join(t.TempDir(), "vat-real")
+	if err := os.Rename(installed, target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, installed); err != nil {
+		t.Skipf("this platform cannot create a symbolic link without privilege: %v", err)
+	}
+	resolved, err := filepath.EvalSymlinks(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	code, output := runUpgrade(t, h.root, h.root, false)
+
+	var asked []string
+	for _, call := range fake.calls {
+		if len(call) > 1 && call[1] == "version" {
+			asked = append(asked, call[0])
+		}
+	}
+	repairs := fake.repairs()
+	if code != ExitOK || len(repairs) != 1 || len(asked) != 1 {
+		t.Fatalf("exit %d, version calls %q, repairs %q\n%s", code, asked, repairs, output)
+	}
+	if asked[0] != resolved || repairs[0][0] != resolved {
+		t.Errorf("asked %s and ran %s, want the one resolved path %s", asked[0], repairs[0][0], resolved)
+	}
+}
+
+func TestTheVersionParserReadsOnlyTheShortForm(t *testing.T) {
+	previous := version.Version
+	t.Cleanup(func() { version.Version = previous })
+	version.Version = "v0.9.1"
+	printed := func(args ...string) []byte {
+		var out bytes.Buffer
+		env := &Env{Printer: ui.NewWith(&out, &out, false), Now: testNow, Cwd: t.TempDir()}
+		if code := dispatch(context.Background(), env, Root(), args, nil); code != ExitOK {
+			t.Fatalf("vat %v exited %d: %s", args, code, out.String())
+		}
+		return out.Bytes()
+	}
+
+	if got, ok := parseShortVersion(printed("version")); ok {
+		t.Errorf("the plain build identity was read as version %q", got)
+	}
+	if got, ok := parseShortVersion(printed("version", "--short")); !ok || got != "v0.9.1" {
+		t.Errorf("the short form was read as %q, %v", got, ok)
+	}
+}
+
+func TestUpgradeRunsNoRepairWhenTheBinaryCannotAnswerTheShortForm(t *testing.T) {
+	h := adoptedFixture(t)
+	fake, _ := setUpUpgrade(t, "v0.9.1")
+	fake.shortFails = true
+
+	code, output := runUpgrade(t, h.root, h.root, false)
+
+	if code != ExitOK || len(fake.repairs()) != 0 || !strings.Contains(output, "run vat repair in each workspace") {
+		t.Errorf("exit %d, repairs %q\n%s", code, fake.repairs(), output)
 	}
 }
 

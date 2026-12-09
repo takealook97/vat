@@ -176,15 +176,34 @@ func repairAfterUpgrade(ctx context.Context, env *Env, installer, running string
 	return nil
 }
 
-// verifiedVersion runs binary's version command and answers whether what it
-// reports is newer than running. A binary that cannot answer is not newer.
+// verifiedVersion asks binary for its short version and answers whether it is
+// newer than running. A binary that cannot answer, or answers something that
+// is not a version, is not newer.
 func verifiedVersion(ctx context.Context, cwd, binary, running string) (string, bool) {
-	output, err := runProgram(ctx, cwd, binary, "version")
+	output, err := runProgram(ctx, cwd, binary, "version", "--short")
 	if err != nil {
 		return "", false
 	}
-	installed := strings.TrimSpace(strings.SplitN(string(output), "\n", 2)[0])
+	installed, ok := parseShortVersion(output)
+	if !ok {
+		return "", false
+	}
 	return installed, isNewer(installed, running)
+}
+
+// parseShortVersion reads what `vat version --short` prints: one bare version
+// and nothing else. The plain `vat version` line carries the product name and
+// the build identity, and reading that as a version is how a newer binary was
+// once never judged newer, so anything with more than one word is refused.
+func parseShortVersion(output []byte) (string, bool) {
+	answer := strings.TrimSpace(string(output))
+	if answer == "" || strings.ContainsAny(answer, " \t\r\n") {
+		return "", false
+	}
+	if _, err := manifest.ParseConstraint("=" + answer); err != nil {
+		return "", false
+	}
+	return answer, true
 }
 
 // workspaceRootIfAny is the workspace this invocation is inside, or "". The
@@ -225,7 +244,14 @@ func installedBinary(ctx context.Context, installer string) string {
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
-	binary := filepath.Join(dir, name)
+	// Resolved once, and that one path is both asked for its version and
+	// run: resolving per call would let a link swapped in between send the
+	// repair to a binary that was never asked. The race left is with whoever
+	// can rewrite the install directory, who already controls the binary.
+	binary, err := filepath.EvalSymlinks(filepath.Join(dir, name))
+	if err != nil {
+		return ""
+	}
 	if info, err := os.Stat(binary); err != nil || info.IsDir() {
 		return ""
 	}
