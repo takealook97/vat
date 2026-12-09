@@ -240,7 +240,16 @@ func checkGitignore(ws *workspace.Workspace) []Finding {
 		}}
 	}
 	if len(missing) == 0 {
-		return nil
+		drift, err := ws.ManagedGitignoreDrift(ws.Manifest)
+		if err != nil {
+			return []Finding{{Rule: "workspace/gitignore-drift", Severity: SeverityError, Message: err.Error()}}
+		}
+		if !drift {
+			return nil
+		}
+		return []Finding{{Rule: "workspace/gitignore-drift", Severity: SeverityError,
+			Subject: ".gitignore", Message: "the managed .gitignore region differs from the workspace roster",
+			Fix: "vat lint --fix", Fixable: true}}
 	}
 	// This is the cheapest catastrophic mistake in a repo-of-repos layout: the
 	// next `git add .` at the root absorbs an entire nested clone into the

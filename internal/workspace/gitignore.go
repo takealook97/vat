@@ -122,6 +122,16 @@ func (w *Workspace) SyncGitignore(m manifest.Manifest) (bool, error) {
 	return true, nil
 }
 
+// ManagedGitignoreDrift reports whether an existing managed region differs from its render.
+func (w *Workspace) ManagedGitignoreDrift(m manifest.Manifest) (bool, error) {
+	current, _, err := fsx.ReadFileIfExists(w.GitignorePath())
+	if err != nil {
+		return false, err
+	}
+	region, ok := GitignoreRegionOf(string(current))
+	return ok && fsx.NormaliseNewlines(region) != fsx.NormaliseNewlines(RenderGitignoreRegion(m)), nil
+}
+
 // GitignoreDrift returns the repositories the manifest governs that the managed
 // .gitignore region does not exclude.
 func (w *Workspace) GitignoreDrift(m manifest.Manifest) ([]string, error) {
