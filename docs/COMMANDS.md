@@ -551,8 +551,13 @@ Removed with `git worktree remove <path>`, never `--force`.
   working directory at or below the root or a registered linked worktree, and no
   container of that project name has one outside. Containers are stopped, then
   removed; networks and images go unless an outside container uses them. Volumes
-  carrying the project's label, and anonymous volumes only its containers
-  mounted, go only with `--data`. Each is re-inspected by ID before acting; no
+  carrying the project's label, and volumes carrying the engine's
+  `com.docker.volume.anonymous` label that only the project's containers use,
+  go only with `--data`. Any other volume the project uses, an unlabeled named
+  volume included, is `retained`: vat cannot tell whose it is. An engine that
+  does not label anonymous volumes leaves them retained. A volume whose
+  containers are already gone can no longer be placed, and shows only as a
+  coverage line. Each is re-inspected by ID before acting; no
   force flag, no prune. The engine is chosen once, the way the docker command line
   chooses it: `DOCKER_CONTEXT` when set, else `DOCKER_HOST`, else the current
   context. Every later docker command names that engine with `--host` and runs

@@ -458,7 +458,7 @@ func newFakeDocker(root string) *fakeDocker {
 		resources: []dockerx.Resource{
 			{Kind: "container", ID: "c1", Name: "app-1", Project: "app", WorkingDir: root, Running: true, Volumes: []string{"app_data", "anon1"}},
 			{Kind: "volume", ID: "app_data", Name: "app_data", Project: "app", UsedBy: []string{"c1"}},
-			{Kind: "volume", ID: "anon1", Name: "anon1", UsedBy: []string{"c1"}},
+			{Kind: "volume", ID: "anon1", Name: "anon1", Anonymous: true, UsedBy: []string{"c1"}},
 			{Kind: "network", ID: "n1", Name: "app_default", Project: "app", UsedBy: []string{"c1"}},
 			{Kind: "image", ID: "i1", Name: "app-web", Project: "app", UsedBy: []string{"c1"}},
 		},

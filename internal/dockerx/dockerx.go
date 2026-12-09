@@ -28,10 +28,12 @@ import (
 	"github.com/takealook97/vat/internal/gitx"
 )
 
-// The two compose labels that place a resource.
+// The two compose labels that place a resource, and the one the engine puts
+// on a volume it created for an unnamed mount.
 const (
 	projectLabel    = "com.docker.compose.project"
 	workingDirLabel = "com.docker.compose.project.working_dir"
+	anonymousLabel  = "com.docker.volume.anonymous"
 )
 
 // Resource kinds.
@@ -74,8 +76,11 @@ type Resource struct {
 	Project    string // com.docker.compose.project
 	WorkingDir string // com.docker.compose.project.working_dir; containers only
 	Running    bool
-	Volumes    []string // containers: names of mounted volumes, anonymous ones included
-	UsedBy     []string // IDs of containers using a network, volume or image
+	// Anonymous is true for a volume the engine labelled as created for an
+	// unnamed mount. An unlabelled volume is not assumed to be anonymous.
+	Anonymous bool
+	Volumes   []string // containers: names of mounted volumes, anonymous ones included
+	UsedBy    []string // IDs of containers using a network, volume or image
 }
 
 // Client is the narrow surface vat uses.
@@ -361,7 +366,11 @@ func (c *cli) volumes(ctx context.Context, containers []container) ([]Resource, 
 				users = append(users, ct.ID)
 			}
 		}
-		out = append(out, Resource{Kind: KindVolume, ID: r.Name, Name: r.Name, Project: r.Labels[projectLabel], UsedBy: users})
+		_, anonymous := r.Labels[anonymousLabel]
+		out = append(out, Resource{
+			Kind: KindVolume, ID: r.Name, Name: r.Name, Project: r.Labels[projectLabel],
+			Anonymous: anonymous, UsedBy: users,
+		})
 	}
 	return out, nil
 }

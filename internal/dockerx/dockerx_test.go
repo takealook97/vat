@@ -185,7 +185,7 @@ func inventoryScript() map[string]reply {
 		"network ls --quiet --no-trunc":            {Out: "n-demo\n"},
 		"network inspect -- n-demo":                {Out: `[{"Id":"n-demo","Name":"demo_default","Labels":{"com.docker.compose.project":"demo"},"Containers":{"c-web":{}}}]`},
 		"volume ls --quiet":                        {Out: "demo_data\nanon123\n"},
-		"volume inspect -- anon123 demo_data":      {Out: `[{"Name":"anon123","Labels":null},{"Name":"demo_data","Labels":{"com.docker.compose.project":"demo"}}]`},
+		"volume inspect -- anon123 demo_data":      {Out: `[{"Name":"anon123","Labels":{"com.docker.volume.anonymous":""}},{"Name":"demo_data","Labels":{"com.docker.compose.project":"demo"}}]`},
 		"image ls --all --quiet --no-trunc":        {Out: "sha256:img1\nsha256:img2\nsha256:img1\n"},
 		"image inspect -- sha256:img1 sha256:img2": {Out: `[{"Id":"sha256:img1","RepoTags":["demo-web:latest"],"Config":{"Labels":{"com.docker.compose.project":"demo"}}},{"Id":"sha256:img2","RepoTags":[],"Config":{"Labels":null}}]`},
 	}
@@ -212,8 +212,11 @@ func TestInventoryLinksEveryKind(t *testing.T) {
 	if got := byID["network:n-demo"].UsedBy; len(got) != 2 {
 		t.Errorf("network used by %v", got)
 	}
-	if got := byID["volume:anon123"]; got.Project != "" || len(got.UsedBy) != 1 || got.UsedBy[0] != cDB {
+	if got := byID["volume:anon123"]; got.Project != "" || !got.Anonymous || len(got.UsedBy) != 1 || got.UsedBy[0] != cDB {
 		t.Errorf("anonymous volume = %+v", got)
+	}
+	if byID["volume:demo_data"].Anonymous {
+		t.Error("a labelled named volume reads as anonymous")
 	}
 	if got := byID["image:sha256:img1"]; got.Name != "demo-web:latest" || got.Project != "demo" || got.UsedBy[0] != cWeb {
 		t.Errorf("image = %+v", got)

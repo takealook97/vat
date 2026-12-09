@@ -125,10 +125,15 @@ func (p *dockerPlan) judgeProject(name string, resources []dockerx.Resource, opt
 		}
 	}
 	for _, r := range resources {
+		label := name + "/" + r.Name
+		if unclaimedVolume(r, own) {
+			p.items = append(p.items, Item{Kind: r.Kind, Name: label, State: StateRetained,
+				Reason: "the project uses it, but vat cannot tell whose it is"})
+			continue
+		}
 		if !belongs(r, name, own) {
 			continue
 		}
-		label := name + "/" + r.Name
 		if r.Kind != dockerx.KindContainer {
 			if outside := usedOutside(r, own); outside {
 				p.items = append(p.items, Item{Kind: r.Kind, Name: label, State: StateRetained,
@@ -155,15 +160,24 @@ func (p *dockerPlan) judgeProject(name string, resources []dockerx.Resource, opt
 }
 
 // belongs reports whether a resource is the project's: its label says so, or
-// it is an anonymous volume only the project's containers ever mounted.
+// it is a volume the engine labelled anonymous that only the project's
+// containers use.
 func belongs(r dockerx.Resource, project string, own map[string]bool) bool {
 	if r.Project == project {
 		return true
 	}
-	if r.Kind != dockerx.KindVolume || r.Project != "" || len(r.UsedBy) == 0 {
-		return false
-	}
-	return !usedOutside(r, own)
+	return projectOnlyVolume(r, own) && r.Anonymous
+}
+
+// unclaimedVolume is a volume only the project uses that carries neither the
+// project's label nor the engine's anonymous one. A named volume created
+// outside compose looks exactly like that, and may hold data nobody else has.
+func unclaimedVolume(r dockerx.Resource, own map[string]bool) bool {
+	return projectOnlyVolume(r, own) && !r.Anonymous
+}
+
+func projectOnlyVolume(r dockerx.Resource, own map[string]bool) bool {
+	return r.Kind == dockerx.KindVolume && r.Project == "" && len(r.UsedBy) > 0 && !usedOutside(r, own)
 }
 
 func usedOutside(r dockerx.Resource, own map[string]bool) bool {

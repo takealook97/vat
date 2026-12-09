@@ -353,3 +353,39 @@ func packBranches(t *testing.T, dir, oid string, names ...string) {
 		t.Fatal(err)
 	}
 }
+
+func TestOnlyVolumesThatSayWhoseTheyAreAreRemoved(t *testing.T) {
+	f := newFixture(t)
+	d := newFakeDocker(f.root)
+	d.resources = append(d.resources, dockerx.Resource{Kind: "volume", ID: "user-mistake-db", Name: "user-mistake-db", UsedBy: []string{"c1"}})
+	d.resources[0].Volumes = append(d.resources[0].Volumes, "user-mistake-db")
+
+	report := f.run(clean.Options{Apply: true, Data: true}, d)
+
+	if got := item(report, "volume", "app/user-mistake-db"); got.State != clean.StateRetained ||
+		!strings.Contains(got.Reason, "cannot tell whose") {
+		t.Errorf("unlabeled named volume: %+v", got)
+	}
+	for _, call := range d.calls {
+		if call == "rm volume user-mistake-db" {
+			t.Error("an unlabeled named volume was removed")
+		}
+	}
+	for _, id := range []string{"app_data", "anon1"} {
+		found := false
+		for _, removed := range d.removed {
+			found = found || removed == id
+		}
+		if !found {
+			t.Errorf("%s was not removed with --data: %v", id, d.removed)
+		}
+	}
+
+	held := newFakeDocker(f.root)
+	report = f.run(clean.Options{Apply: true}, held)
+	for _, name := range []string{"app/app_data", "app/anon1"} {
+		if got := state(report, "volume", name); got != clean.StateHeld {
+			t.Errorf("%s without --data = %s", name, got)
+		}
+	}
+}
