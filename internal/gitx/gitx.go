@@ -74,8 +74,13 @@ func Run(ctx context.Context, dir string, args ...string) (string, error) {
 func commandEnv(ctx context.Context) []string {
 	env := ChildEnv(os.Environ())
 	if ctx.Value(landingProof{}) != nil {
-		env = withoutVariables(env, landingProofVariables)
+		env = withoutConfigEntries(withoutVariables(env, landingProofVariables))
 		env = append(env, "GIT_NO_REPLACE_OBJECTS=1", "GIT_NO_LAZY_FETCH=1")
+		// A configured file-system monitor is a program git starts on a status
+		// read, and it can write; a read-only plan must start nothing. The
+		// configuration variables are already cleared here, so this pair is
+		// the only one in effect.
+		env = append(env, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.fsmonitor", "GIT_CONFIG_VALUE_0=false")
 	}
 	return append(env,
 		"GIT_TERMINAL_PROMPT=0",
@@ -88,8 +93,9 @@ type landingProof struct{}
 // ForLandingProof returns a context under which every git command reads
 // history as the repository's own objects record it: no replacement objects,
 // none of the variables git names as repository-local
-// (`git rev-parse --local-env-vars`) that ChildEnv leaves in place, and no
-// lazy fetch of a missing object from a promisor remote.
+// (`git rev-parse --local-env-vars`) that ChildEnv leaves in place, no
+// lazy fetch of a missing object from a promisor remote, and no file-system
+// monitor (`core.fsmonitor=false`).
 //
 // A local replacement, an alternate grafts file or an inherited shallow file
 // can graft unpublished work under a published commit, and a command that
@@ -116,6 +122,18 @@ var landingProofVariables = map[string]bool{
 	"GIT_REPLACE_REF_BASE":   true,
 	"GIT_SHALLOW_FILE":       true,
 	"GIT_NO_LAZY_FETCH":      true,
+}
+
+// withoutConfigEntries drops the numbered GIT_CONFIG_KEY_<n> and
+// GIT_CONFIG_VALUE_<n> pairs, which a count set here would otherwise pick up.
+func withoutConfigEntries(environ []string) []string {
+	out := make([]string, 0, len(environ))
+	for _, kv := range environ {
+		if !strings.HasPrefix(kv, "GIT_CONFIG_KEY_") && !strings.HasPrefix(kv, "GIT_CONFIG_VALUE_") {
+			out = append(out, kv)
+		}
+	}
+	return out
 }
 
 func withoutVariables(environ []string, names map[string]bool) []string {

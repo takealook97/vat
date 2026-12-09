@@ -524,7 +524,10 @@ same way. Every
 git command clean runs sets `GIT_NO_REPLACE_OBJECTS=1` and runs without the
 repository-local variables Git names (`git rev-parse --local-env-vars`), so a
 local replacement object, an inherited `GIT_GRAFT_FILE` or `GIT_SHALLOW_FILE`,
-or configuration passed through the environment cannot make work look landed; a
+or configuration passed through the environment cannot make work look landed.
+Each runs with `core.fsmonitor=false` in effect, so a status read starts no
+configured file-system monitor program; other vat commands that read status
+still start one, as `git status` does. A
 repository whose common directory has a non-empty `info/grafts` file has its git
 items `blocked`.
 

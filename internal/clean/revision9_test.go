@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -158,5 +159,28 @@ func TestAStashInABlockedRepositoryIsStillListed(t *testing.T) {
 	got := item(report, clean.KindStash, "stash")
 	if got.State != clean.StateBlocked || !strings.Contains(got.Reason, "partial clone") {
 		t.Errorf("stash: %+v in %+v", got, report.Items)
+	}
+}
+
+// A file-system monitor is a program git starts on a status read. A plan
+// promises to write nothing, so no git command of clean may start one.
+func TestThePlanStartsNoFileSystemMonitor(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the monitor here is a shell script")
+	}
+	f := newFixture(t)
+	f.worktree("tree", "", "main")
+	marker := filepath.Join(f.base, "monitor-ran")
+	script := filepath.Join(f.base, "monitor.sh")
+	body := "#!/bin/sh\necho written > '" + marker + "'\nprintf 'token\\0'\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(t, f.root, "config", "core.fsmonitor", script)
+
+	f.run(clean.Options{}, nil)
+
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("clean started the configured file-system monitor")
 	}
 }
