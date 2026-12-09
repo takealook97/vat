@@ -38,7 +38,12 @@ Notable changes to `vat`. The format follows
   where no scope sets it. `vat doctor` shows a Hooks section only in a clone
   that opted in. docs/HARNESS.md no longer says vat installs no hooks: it
   generates no runtime hooks, and this git hook is the one it installs, on
-  request.
+  request. Known limits, none of which writes where it should not: a
+  `core.hooksPath` that climbs through a symbolic link with `..` is resolved
+  lexically, so `install` prints the snippet for the wrong directory and
+  `check` can misjudge it; a hooks directory linked to itself gets a raw read
+  warning and no snippet; a value that comes from an included local file is
+  called another scope.
 - `vat clean` removes what finished work left behind and judges that the rest
   has landed. Without `--apply` it prints a plan and writes nothing, not even a
   remote-tracking ref. `--apply` fetches, then removes landed linked worktrees,
@@ -51,10 +56,15 @@ Notable changes to `vat`. The format follows
   moved on the remote, a locked or missing worktree, or a docker resource it
   cannot place inside the workspace; it lists each one and exits `1` while
   unlanded work remains. Its stated limits: commits reachable only from a
-  reflog are not judged; a partial clone is not judged and its items are
-  `blocked`, because a lookup there could fetch; a volume that does not say
+  reflog are not judged; a partial clone, by its configuration in any of its
+  worktrees, is not judged and its items are `blocked`, because a lookup there
+  could fetch; a volume that does not say
   whose it is is `retained`; a resource on a non-local engine is never
-  cleaned. **clean** is a row in the vocabulary table of docs/METHODOLOGY.md.
+  cleaned; the docker inventory is read again before each removal, and a
+  change made in the one docker command between that reading and the removal
+  is not seen. Every git command it runs has `core.fsmonitor=false`, so a plan
+  starts no file-system monitor; other vat commands that read status still
+  start one, as `git status` does. **clean** is a row in the vocabulary table of docs/METHODOLOGY.md.
 - `vat changeset record --closed-before <YYYY-MM-DD> --no-record "<reason>"`
   settles every closed changeset closed before that date that has neither
   knowledge nor a reason, and `vat changeset rollback-lost [<id>] --reason
@@ -64,7 +74,11 @@ Notable changes to `vat`. The format follows
   whose bytes differ from what vat would write for it, report a record that
   changed since it was read as conflicted, and carry on after one record
   fails. Neither is run by repair or a hook: the reason is the person's own
-  statement about each record.
+  statement about each record. Known limits: when the changesets directory is
+  renamed away while a record is being saved, the save reports a conflict but
+  can leave a temporary file in the moved directory and an empty directory
+  under the old name; a record with no participants is counted as one return
+  point.
 - `vat repo list --json` rows carry `workspace_default_branch` and
   `effective_branch`, the repository's override when present and otherwise
   the workspace default. Every existing key and value is unchanged.
