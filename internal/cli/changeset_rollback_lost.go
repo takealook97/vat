@@ -90,6 +90,12 @@ func isOwnRepository(ctx context.Context, dir string) bool {
 	if !gitx.IsRepository(dir) {
 		return false
 	}
+	// A bare repository, by layout or by core.bare, also prints no way up,
+	// but it has no working tree and so no top level that is this directory.
+	inside, err := gitx.Run(ctx, dir, "rev-parse", "--is-inside-work-tree")
+	if err != nil || inside != "true" {
+		return false
+	}
 	up, err := gitx.Run(ctx, dir, "rev-parse", "--show-cdup")
 	return err == nil && up == ""
 }
@@ -195,7 +201,7 @@ func rollbackLostRecord(ctx context.Context, ws *workspace.Workspace, report *bu
 	}
 	// A duplicated name is named whether or not anything here is lost: the
 	// person editing the record needs to know it cannot be settled by name.
-	if name := duplicateName(snapshot.Set.Repositories); name != "" {
+	if name, ok := duplicateName(snapshot.Set.Repositories); ok {
 		if len(lost) == 0 {
 			lost = []bulkOutcome{{ID: snapshot.ID, Participant: name}}
 		}
@@ -239,14 +245,16 @@ func rollbackLostRecord(ctx context.Context, ws *workspace.Workspace, report *bu
 // land on the entry that was not judged.
 const duplicateNameReason = "two participants share a name, so the write could land on the wrong one; edit the record by hand"
 
-// duplicateName returns the first name two participants share, or "".
-func duplicateName(participants []changeset.Participant) string {
+// duplicateName returns the first name two participants share. The empty name
+// is a name like any other here: two unnamed participants are as ambiguous
+// as two named alike.
+func duplicateName(participants []changeset.Participant) (string, bool) {
 	seen := make(map[string]bool, len(participants))
 	for _, participant := range participants {
 		if seen[participant.Name] {
-			return participant.Name
+			return participant.Name, true
 		}
 		seen[participant.Name] = true
 	}
-	return ""
+	return "", false
 }

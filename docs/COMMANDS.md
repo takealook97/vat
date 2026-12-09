@@ -1321,11 +1321,11 @@ set `rollback_lost` on that participant; one that changed between the read and
 the write, or vanished, is conflicted and keeps the edit; any other write
 failure is reported on that record, the run continues, and the command exits 1
 when any record conflicted or failed. A participant is judged only when its
-directory is the top level of a repository of its own, so an empty `.git`
-directory is not cloned. A remote with `promisor` set, like a partial-clone
+directory is the top level of a working tree of its own, so an empty `.git`
+directory, and a bare repository by layout or by `core.bare`, is not cloned. A remote with `promisor` set, like a partial-clone
 filter, makes a clone partial, and the lookup runs with `GIT_NO_LAZY_FETCH=1`,
-so the preview fetches nothing. A record in which two participants share a name
-is skipped and named, also when none of its return points is lost, because a write
+so the preview fetches nothing. A record in which two participants share a name,
+the empty name included, is skipped and named, also when none of its return points is lost, because a write
 addresses a participant by name. Text prints a line
 for each skipped, written, conflicted, and failed participant and a count line
 per reason for the points it does not apply to (no return point recorded,
