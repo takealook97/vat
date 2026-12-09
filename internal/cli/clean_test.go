@@ -260,3 +260,40 @@ func fmtRun(h *workspaceFixture, args ...string) string {
 	_, output := h.run(args...)
 	return output
 }
+
+// A protected branch is never removed, so a commit that only it holds must
+// still fail the command, in text and in JSON.
+func TestCleanFailsOnAProtectedBranchWithUnpushedCommits(t *testing.T) {
+	withoutDocker(t)
+	h := adoptedFixture(t, "api")
+	pushAll(t, h, "api")
+	api := h.path("api")
+	git(t, api, "checkout", "--quiet", "-b", "dev")
+	commitIn(t, api, "dev.txt")
+	git(t, api, "checkout", "--quiet", "main")
+
+	code, output := h.run("clean")
+	if code != ExitFindings {
+		t.Fatalf("exit %d:\n%s", code, output)
+	}
+	found := false
+	for _, line := range strings.Split(output, "\n") {
+		if strings.Contains(line, "dev") && strings.Contains(line, "unlanded") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no unlanded line for dev:\n%s", output)
+	}
+
+	code, report := cleanItems(t, h)
+	if code != ExitFindings {
+		t.Errorf("--json exited %d", code)
+	}
+	if item, ok := findItem(report, clean.KindBranch, "dev"); !ok || item.State != clean.StateUnlanded {
+		t.Errorf("dev = %+v (found %v)\n%+v", item, ok, report)
+	}
+	if !hasRef(api, "refs/heads/dev") {
+		t.Error("dev was removed")
+	}
+}

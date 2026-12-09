@@ -611,6 +611,7 @@ func (p *repoPlan) judgeBranches(ctx context.Context, target landing, blocked st
 	if blocked == "" {
 		fetchURL, pushURLs, urlErr = gitx.RemoteURLs(ctx, p.repo.dir, opts.Remote)
 	}
+	graft := grafted(ctx, p.repo.dir)
 	local := map[string]bool{}
 	for _, b := range branches {
 		local[b.Name] = true
@@ -618,7 +619,7 @@ func (p *repoPlan) judgeBranches(ctx context.Context, target landing, blocked st
 			continue
 		}
 		if kept(b.Name, keep) {
-			p.reportProtected(ctx, b, target, blocked)
+			p.reportProtected(ctx, b, target, blocked, graft)
 			continue
 		}
 		switch {
@@ -634,14 +635,36 @@ func (p *repoPlan) judgeBranches(ctx context.Context, target landing, blocked st
 	p.countOrphanRemoteBranches(ctx, opts.Remote, local)
 }
 
-// reportProtected lists a protected branch that would otherwise be removable,
-// so a reader sees why a landed branch is still there.
-func (p *repoPlan) reportProtected(ctx context.Context, b gitx.Branch, target landing, blocked string) {
-	if blocked != "" {
+// reportProtected lists what a reader must know about a protected branch that
+// no kept worktree occupies. The branch is never removed, so the order is
+// about what clean says, not what it does.
+//
+// A grafts file comes first: it changes what a revision walk sees, so the
+// count below could be made to read zero. A landed tip comes next: it was
+// reported as retained before the count existed, and that result must not
+// change because of a new git call. Otherwise the commits on no remote-tracking
+// ref are counted, even when landing is blocked: the count needs only local
+// refs, and an unreachable target must not hide work that only this machine
+// has. A pushed branch that has not landed is not listed: a protected name is
+// long-lived by design, and listing it would fail every workspace that keeps an
+// integration branch.
+func (p *repoPlan) reportProtected(ctx context.Context, b gitx.Branch, target landing, blocked, graft string) {
+	if graft != "" {
+		p.add(KindBranch, b.Name, StateBlocked, graft)
 		return
 	}
-	if landed, err := target.landed(ctx, p.repo.dir, b.Tip); err == nil && landed {
-		p.add(KindBranch, b.Name, StateRetained, "it is protected")
+	if blocked == "" {
+		if landed, err := target.landed(ctx, p.repo.dir, b.Tip); err == nil && landed {
+			p.add(KindBranch, b.Name, StateRetained, "it is protected")
+			return
+		}
+	}
+	n, err := gitx.UnpushedCommitsAt(ctx, p.repo.dir, b.Tip)
+	switch {
+	case err != nil:
+		p.add(KindBranch, b.Name, StateBlocked, "could not count unpushed commits: "+gitx.Redact(err.Error()))
+	case n > 0:
+		p.add(KindBranch, b.Name, StateUnlanded, fmt.Sprintf("%d commits on no remote-tracking ref", n))
 	}
 }
 

@@ -290,6 +290,38 @@ func TestUnpushedCommitsCountsWorkNoRemoteHas(t *testing.T) {
 	}
 }
 
+func TestUnpushedCommitsAtCountsABranchNobodyHasCheckedOut(t *testing.T) {
+	// Arrange
+	dir := newRepo(t)
+	ctx := context.Background()
+	run(t, dir, "checkout", "--quiet", "-b", "side")
+	run(t, dir, "commit", "--quiet", "--allow-empty", "-m", "side")
+	run(t, dir, "checkout", "--quiet", "main")
+
+	// Act
+	side, err := gitx.UnpushedCommitsAt(ctx, dir, "side")
+	if err != nil {
+		t.Fatalf("UnpushedCommitsAt returned an error: %v", err)
+	}
+	head, err := gitx.UnpushedCommits(ctx, dir)
+	if err != nil {
+		t.Fatalf("UnpushedCommits returned an error: %v", err)
+	}
+	_, missingErr := gitx.UnpushedCommitsAt(ctx, dir, "no-such-branch")
+	_, optionErr := gitx.UnpushedCommitsAt(ctx, dir, "--all")
+
+	// Assert
+	if side != 2 || head != 1 {
+		t.Errorf("side = %d, HEAD = %d; want 2 and 1", side, head)
+	}
+	if missingErr == nil {
+		t.Error("a missing revision counted as nothing unpushed")
+	}
+	if optionErr == nil || !strings.Contains(optionErr.Error(), "--all") {
+		t.Errorf("an option-shaped revision was not refused by name: %v", optionErr)
+	}
+}
+
 func TestRevisionExistsDistinguishesRealFromInvented(t *testing.T) {
 	// Arrange
 	dir := newRepo(t)

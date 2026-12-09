@@ -6,6 +6,17 @@ Notable changes to `vat`. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `vat clean` reports a protected branch that is checked out in no worktree and
+  holds commits on no remote-tracking ref as `unlanded`, with the count, and
+  fails until they are pushed. It counted unpushed commits only at the `HEAD`
+  of a kept tree, so such a branch was not listed and the run could pass. A
+  protected branch that is pushed but not merged into the landing target stays
+  unlisted, because a protected name is long-lived by design. In a repository
+  with a non-empty `info/grafts` file such a branch is listed as `blocked`,
+  like the repository's other branches.
+
 ## [0.9.0] - 2026-12-09
 
 ### Added

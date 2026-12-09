@@ -490,7 +490,18 @@ func AddRemote(ctx context.Context, dir, remote, url string) error {
 // ref contains. It is what makes `vat repo remove` refuse to delete work that
 // exists only on this machine.
 func UnpushedCommits(ctx context.Context, dir string) (int, error) {
-	out, err := Run(ctx, dir, "rev-list", "--count", "HEAD", "--not", "--remotes")
+	return UnpushedCommitsAt(ctx, dir, "HEAD")
+}
+
+// UnpushedCommitsAt counts the commits reachable from rev that no
+// remote-tracking ref contains. A branch nobody has checked out still holds
+// work, and HEAD would never see it. A revision that starts with a dash is
+// refused, because git would read it as an option and count something else.
+func UnpushedCommitsAt(ctx context.Context, dir, rev string) (int, error) {
+	if strings.HasPrefix(rev, "-") {
+		return 0, fmt.Errorf("revision %q must not start with a dash", rev)
+	}
+	out, err := Run(ctx, dir, "rev-list", "--count", rev, "--not", "--remotes")
 	if err != nil {
 		return 0, err
 	}

@@ -39,7 +39,8 @@ volumes. That is not recoverable.
 
 Landed means an ancestor of <remote>/<branch the repository ships from>. An
 unpushed commit, an unmerged branch, a stash and a dirty tree are listed and
-left, and clean exits 1 until they land.`,
+left, and clean exits 1 until they land. A protected branch that is pushed but
+not merged is not listed.`,
 		Examples: []string{
 			"vat clean",
 			"vat clean --apply",

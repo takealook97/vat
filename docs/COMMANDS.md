@@ -626,6 +626,15 @@ and `RELEASE/1.0` too), and every value of the repeatable local git config key
 (`git config --add vat.cleanKeepBranch 'spike/*'`). A malformed pattern blocks
 the repository's branch items. A protected branch that would otherwise be
 removable is listed as `retained`, reason protected, in the plan and in apply.
+A protected branch that is checked out in no worktree, has not been judged
+landed, and holds commits on no remote-tracking ref is listed as `unlanded` with
+the count, in the plan and in apply, and fails the run. When that count cannot
+be read, the branch is listed as `blocked`. A protected branch whose commits are
+all on a remote-tracking ref but that has not landed on the landing target is
+not listed and does not change the exit code: a protected name is long-lived by
+design, not finished work waiting to land. In a repository with a non-empty
+`info/grafts` file a protected branch that is checked out in no worktree is
+listed as `blocked` instead, whatever its commits.
 
 When several inspected entries (the root, governed repositories, their linked
 worktrees) share one Git common directory, they are inspected once, and every
