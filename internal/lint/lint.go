@@ -182,7 +182,7 @@ func selected(rule string, only []string) bool {
 // `vat lint --list`.
 func RuleNames() []string {
 	return []string{
-		"workspace/gitignore-drift",
+		ruleGitignoreDrift,
 		"workspace/ignore-region-duplicated",
 		"workspace/not-a-repository",
 		"repo/missing",
@@ -228,6 +228,8 @@ func RuleNames() []string {
 	}
 }
 
+const ruleGitignoreDrift = "workspace/gitignore-drift"
+
 func checkGitignore(ws *workspace.Workspace) []Finding {
 	if findings := checkGitignoreRegionCount(ws); findings != nil {
 		return findings
@@ -235,19 +237,19 @@ func checkGitignore(ws *workspace.Workspace) []Finding {
 	missing, err := ws.GitignoreDrift(ws.Manifest)
 	if err != nil {
 		return []Finding{{
-			Rule: "workspace/gitignore-drift", Severity: SeverityError,
+			Rule: ruleGitignoreDrift, Severity: SeverityError,
 			Message: err.Error(),
 		}}
 	}
 	if len(missing) == 0 {
 		drift, err := ws.ManagedGitignoreDrift(ws.Manifest)
 		if err != nil {
-			return []Finding{{Rule: "workspace/gitignore-drift", Severity: SeverityError, Message: err.Error()}}
+			return []Finding{{Rule: ruleGitignoreDrift, Severity: SeverityError, Message: err.Error()}}
 		}
 		if !drift {
 			return nil
 		}
-		return []Finding{{Rule: "workspace/gitignore-drift", Severity: SeverityError,
+		return []Finding{{Rule: ruleGitignoreDrift, Severity: SeverityError,
 			Subject: ".gitignore", Message: "the managed .gitignore region differs from the workspace roster",
 			Fix: "vat lint --fix", Fixable: true}}
 	}
@@ -255,7 +257,7 @@ func checkGitignore(ws *workspace.Workspace) []Finding {
 	// next `git add .` at the root absorbs an entire nested clone into the
 	// workspace's own history.
 	return []Finding{{
-		Rule: "workspace/gitignore-drift", Severity: SeverityError,
+		Rule: ruleGitignoreDrift, Severity: SeverityError,
 		Subject: strings.Join(missing, ", "),
 		Message: fmt.Sprintf("%d governed %s not excluded by .gitignore; a workspace commit would swallow them",
 			len(missing), plural(len(missing), "repository is", "repositories are")),
@@ -647,12 +649,6 @@ func checkBrain(ctx context.Context, ws *workspace.Workspace, opts Options) ([]F
 	return findings, nil
 }
 
-// checkSourceRevisions is the rule the knowledge layer exists for.
-//
-// A claim records the revision it was read from. When the owning repository has
-// moved on, the claim is not automatically false — a typo commit changes
-// nothing — but it is no longer known to be true. Reporting the drift turns
-// "someone should re-check this eventually" into a specific, dated item.
 // SourceOwnerDir resolves a source owner, preferring governed repositories over the workspace root.
 func SourceOwnerDir(ws *workspace.Workspace, owner string) (string, bool) {
 	if repo, ok := ws.Manifest.Find(owner); ok {
@@ -664,6 +660,7 @@ func SourceOwnerDir(ws *workspace.Workspace, owner string) (string, bool) {
 	return "", false
 }
 
+// checkSourceRevisions reports when a claim’s pinned evidence has moved.
 func checkSourceRevisions(ctx context.Context, ws *workspace.Workspace, store *brain.Store) []Finding {
 	var findings []Finding
 	for _, record := range store.CurrentStateClaims() {

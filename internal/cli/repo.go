@@ -70,12 +70,17 @@ to read the roster that replaced it.`,
 				return err
 			}
 			if env.JSON {
-				// An empty slice rather than nil, so a consumer can iterate the
-				// result without a null check.
-				if repos == nil {
-					repos = []manifest.Repo{}
+				type repoListRow struct {
+					manifest.Repo
+					WorkspaceDefaultBranch string `json:"workspace_default_branch"`
+					EffectiveBranch        string `json:"effective_branch"`
 				}
-				return emitJSON(env, repos)
+				rows := make([]repoListRow, 0, len(repos))
+				for _, repo := range repos {
+					rows = append(rows, repoListRow{Repo: repo, WorkspaceDefaultBranch: ws.Manifest.Workspace.DefaultBranch,
+						EffectiveBranch: repo.Branch(ws.Manifest.Workspace.DefaultBranch)})
+				}
+				return emitJSON(env, rows)
 			}
 			// A header with nothing under it and a silent success look the same,
 			// which is what the workspace somebody adopts the harness alone into

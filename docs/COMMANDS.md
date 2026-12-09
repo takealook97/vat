@@ -710,6 +710,10 @@ vat repo rename  <old> <new> [--keep-path] [--origin <url>] [--plan]
 Every mutation moves the manifest, the `.gitignore` exclusion, and the generated
 harness together, because changing one without the others is the failure mode.
 
+`repo list --json` adds `workspace_default_branch` and `effective_branch` to
+each repository's existing fields. The effective branch uses the repository's
+override when present and otherwise the workspace default.
+
 A repository name may hold only letters, digits, `.`, `_`, and `-`, and `new`
 checks it before it creates anything. `adopt` refuses a directory that resolves
 outside the workspace, which a symlink can do while looking as though it does
