@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -47,7 +48,11 @@ behind, run the upgrade for however it was installed.
 vat replaces nothing itself. A Homebrew install is upgraded by Homebrew and a
 ` + "`go install`" + ` by the Go toolchain, because each keeps its own record of what it
 put on disk. An install vat cannot account for — an unpacked release archive —
-is reported with the release to fetch, and nothing is run.`,
+is reported with the release to fetch, and nothing is run.
+
+After an install, the new binary is found where the installer put it. When it
+reports a newer version and this directory is inside a workspace, its
+vat repair runs here; otherwise run vat repair in each workspace.`,
 		Examples: []string{
 			"vat upgrade           # upgrade if a newer release is published",
 			"vat upgrade --check   # say what would happen; run nothing",
@@ -63,7 +68,7 @@ is reported with the release to fetch, and nothing is run.`,
 			if running == "" {
 				running = version.Short()
 			}
-			latest, err := latestRelease(ctx)
+			latest, err := lookupLatestRelease(ctx)
 			if err != nil {
 				return fmt.Errorf("find the newest release: %w", err)
 			}
@@ -83,7 +88,7 @@ is reported with the release to fetch, and nothing is run.`,
 			env.Printer.Status(ui.LevelWarn, "vat",
 				fmt.Sprintf("running %s; %s is published", running, latest))
 
-			executable, err := os.Executable()
+			executable, err := executablePath()
 			if err != nil {
 				return fmt.Errorf("locate this binary: %w", err)
 			}
@@ -107,19 +112,136 @@ is reported with the release to fetch, and nothing is run.`,
 			// goes through internal/ui so a control character in them is
 			// rendered rather than executed. The cost is that progress appears
 			// at the end instead of as it happens.
-			upgrade := exec.CommandContext(ctx, name, arguments...)
-			output, runErr := upgrade.CombinedOutput()
-			for _, printed := range strings.Split(strings.TrimRight(string(output), "\n"), "\n") {
-				if printed != "" {
-					env.Printer.Println("  " + printed)
-				}
-			}
+			output, runErr := runProgram(ctx, "", name, arguments...)
+			printCaptured(env, output)
 			if runErr != nil {
 				return fmt.Errorf("%s: %w", line, runErr)
 			}
-			return nil
+			return repairAfterUpgrade(ctx, env, name, running)
 		},
 	}
+}
+
+// These are variables so a test can run the whole command without the network,
+// an installer, or a second binary.
+var (
+	lookupLatestRelease = latestRelease
+	executablePath      = os.Executable
+	runProgram          = func(ctx context.Context, dir, name string, args ...string) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, name, args...)
+		cmd.Dir = dir
+		return cmd.CombinedOutput()
+	}
+)
+
+func printCaptured(env *Env, output []byte) {
+	for _, printed := range strings.Split(strings.TrimRight(string(output), "\n"), "\n") {
+		if printed != "" {
+			env.Printer.Println("  " + printed)
+		}
+	}
+}
+
+// repairAfterUpgrade runs the new binary's repair in the current workspace.
+//
+// The binary is found where the installer itself puts it, never through PATH:
+// PATH can name a different vat, and running an unverified one is how an
+// upgrade ends up executing something nobody installed. It runs only when that
+// binary reports a version newer than this one, because an install that
+// changed nothing has nothing to adopt.
+func repairAfterUpgrade(ctx context.Context, env *Env, installer, running string) error {
+	binary := installedBinary(ctx, installer)
+	if binary == "" {
+		env.Printer.Status(ui.LevelInfo, "repair", "run vat repair in each workspace")
+		return nil
+	}
+	installed, newer := verifiedVersion(ctx, env.Cwd, binary, running)
+	root := env.workspaceRootIfAny()
+	if !newer || root == "" {
+		env.Printer.Status(ui.LevelInfo, "repair", "run vat repair in each workspace")
+		return nil
+	}
+	args := []string{}
+	if env.Quiet {
+		args = append(args, "--quiet")
+	}
+	args = append(args, "--workspace", root, "repair")
+	output, err := runProgram(ctx, env.Cwd, binary, args...)
+	printCaptured(env, output)
+	if err != nil {
+		env.Printer.Status(ui.LevelFail, "repair", installed+" is installed, but its vat repair failed")
+		return findingsErrorf("The upgrade succeeded. Run vat repair in %s.", root)
+	}
+	env.Printer.Status(ui.LevelOK, "repair", "ran "+installed+"'s vat repair in "+root)
+	return nil
+}
+
+// verifiedVersion runs binary's version command and answers whether what it
+// reports is newer than running. A binary that cannot answer is not newer.
+func verifiedVersion(ctx context.Context, cwd, binary, running string) (string, bool) {
+	output, err := runProgram(ctx, cwd, binary, "version")
+	if err != nil {
+		return "", false
+	}
+	installed := strings.TrimSpace(strings.SplitN(string(output), "\n", 2)[0])
+	return installed, isNewer(installed, running)
+}
+
+// workspaceRootIfAny is the workspace this invocation is inside, or "". The
+// version gate is not applied: the binary that will run there applies its own.
+func (e *Env) workspaceRootIfAny() string {
+	ws, err := e.open()
+	if err != nil {
+		return ""
+	}
+	return ws.Root
+}
+
+// installedBinary is where the installer that just ran writes vat, or "" when
+// that cannot be told or nothing is there.
+func installedBinary(ctx context.Context, installer string) string {
+	dir := ""
+	switch installer {
+	case "go":
+		if out, err := runProgram(ctx, "", "go", "env", "GOBIN"); err == nil {
+			dir = strings.TrimSpace(string(out))
+		}
+		if dir == "" {
+			if out, err := runProgram(ctx, "", "go", "env", "GOPATH"); err == nil {
+				if paths := filepath.SplitList(strings.TrimSpace(string(out))); len(paths) > 0 && paths[0] != "" {
+					dir = filepath.Join(paths[0], "bin")
+				}
+			}
+		}
+	case "brew":
+		if out, err := runProgram(ctx, "", "brew", "--prefix"); err == nil && strings.TrimSpace(string(out)) != "" {
+			dir = filepath.Join(strings.TrimSpace(string(out)), "bin")
+		}
+	}
+	if dir == "" {
+		return ""
+	}
+	name := "vat"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	binary := filepath.Join(dir, name)
+	if info, err := os.Stat(binary); err != nil || info.IsDir() {
+		return ""
+	}
+	return binary
+}
+
+// isNewer answers whether candidate is a version strictly past running. A
+// version either side that cannot be read is not newer: nothing is run on a
+// guess.
+func isNewer(candidate, running string) bool {
+	constraint, err := manifest.ParseConstraint(">" + running)
+	if err != nil {
+		return false
+	}
+	ok, err := constraint.Allows(candidate)
+	return err == nil && ok
 }
 
 // upgradeCommandFor names the command that owns this binary, or reports that

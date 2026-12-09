@@ -75,6 +75,8 @@ type Env struct {
 	// injected so the requirement in vat.yaml is testable without building a
 	// stamped binary. Empty means the build's own version.
 	ToolVersion string
+	// Quiet records --quiet, so a command that starts another vat can pass it on.
+	Quiet bool
 }
 
 // Workspace opens the workspace this invocation applies to.
@@ -199,6 +201,7 @@ func Execute(ctx context.Context, args []string) int {
 		env.Printer = env.Printer.WithColor(false)
 	}
 	if *quiet {
+		env.Quiet = true
 		env.Printer = env.Printer.WithQuiet(true)
 	}
 	if *showVersion {

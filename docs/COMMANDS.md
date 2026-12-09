@@ -1259,13 +1259,38 @@ WARN  vat                       running v0.6.1; v0.6.2 is published
 INFO  running                   brew upgrade takealook97/tap/vat
 ```
 
+The installer is classified by where the binary really lives: a link on PATH
+is followed first, so a `go install` or Homebrew binary reached through one is
+still recognised.
+
+After a successful install, vat finds the new binary where the installer put
+it, `go env GOBIN` or else the first `GOPATH` entry's `bin` for `go install`,
+and `brew --prefix`'s `bin` for Homebrew, never through PATH, which can name a
+different vat. It runs that binary's `version`, and only when that reports a
+version newer than the running one and the current directory is inside a
+workspace does it run that binary's `vat repair` there, from the same working
+directory, with `--quiet` passed on. Otherwise it prints
+`run vat repair in each workspace`. A failed repair is reported apart from the
+install, which still succeeded, and exits `1`.
+
+```console
+$ vat upgrade
+WARN  vat                       running v0.9.0; v0.9.1 is published
+INFO  running                   go install github.com/takealook97/vat/cmd/vat@latest
+OK    repair                    ran v0.9.1's vat repair in /path/to/workspace
+```
+
+The upgrade that installs 0.9 is run by the binary being replaced, so a v0.8.2
+binary's own `upgrade` cannot run this step: after that first step from 0.8 to
+0.9, run `vat repair` in each workspace by hand.
+
 Under `--json` the command reports `running`, `latest`, and `current`, and runs
 nothing.
 
 | Exit | Meaning |
 | --- | --- |
-| 0 | already the newest release, or the upgrade ran |
-| 1 | the lookup failed, the upgrade failed, or vat cannot tell how it was installed |
+| 0 | already the newest release, or the upgrade ran and any repair it ran succeeded |
+| 1 | the lookup failed, the upgrade failed, the repair after it failed, or vat cannot tell how it was installed |
 
 ---
 
