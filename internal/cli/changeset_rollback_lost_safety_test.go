@@ -180,3 +180,25 @@ func TestRollbackLostCountsWhatItDoesNotApplyToAndAdvisesTruthfully(t *testing.T
 		t.Errorf("advice points at the same guard: %s", text)
 	}
 }
+
+func TestRollbackLostJudgesAClonedRepositoryWhosePathEndsInASpace(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows cannot create a directory whose name ends in a space")
+	}
+	// Arrange: git prints a path with its trailing space and vat trims the
+	// answer, so a judgment that compares two paths calls this clone uncloned.
+	h := adoptedFixture(t, "payments")
+	h.mustRun("repo", "add", "spaced", "--origin", "file://"+h.upstream("payments"),
+		"--branch", "spaced", "--path", "spaced ", "--no-clone")
+	git(t, h.root, "clone", "--quiet", "file://"+h.upstream("payments"), "spaced ")
+	saveRecord(t, h, "CS-0001", changeset.Participant{Name: "spaced", RollbackPoint: missingPoint})
+
+	// Act
+	var report bulkReport
+	code := h.runJSON(&report, "changeset", "rollback-lost", "--reason", "attested")
+
+	// Assert
+	if code != ExitOK || len(report.Written) != 1 || report.Written[0].Participant != "spaced" {
+		t.Fatalf("exit %d, report = %+v", code, report)
+	}
+}

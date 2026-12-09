@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -99,21 +98,16 @@ func configLines(ctx context.Context, dir string, args ...string) (string, error
 // isOwnRepository is true only when dir is the top level of a repository of its
 // own. An empty .git directory passes gitx.IsRepository, and git then answers
 // for the enclosing workspace, whose objects say nothing about this participant.
+//
+// Git is asked how far up the top level is, not where it is. Comparing two
+// paths breaks on one that Git prints with a trailing space, which the trimmed
+// answer no longer matches; "no way up" has no path to get wrong.
 func isOwnRepository(ctx context.Context, dir string) bool {
 	if !gitx.IsRepository(dir) {
 		return false
 	}
-	top, err := gitx.ToplevelOf(ctx, dir)
-	if err != nil {
-		return false
-	}
-	return sameResolved(top, dir)
-}
-
-func sameResolved(a, b string) bool {
-	resolvedA, errA := filepath.EvalSymlinks(a)
-	resolvedB, errB := filepath.EvalSymlinks(b)
-	return errA == nil && errB == nil && resolvedA == resolvedB
+	up, err := gitx.Run(ctx, dir, "rev-parse", "--show-cdup")
+	return err == nil && up == ""
 }
 
 // judgeReturnPoint returns "" when the point is definitively missing from a
