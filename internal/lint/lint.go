@@ -809,11 +809,13 @@ func checkChangesets(ctx context.Context, ws *workspace.Workspace, now time.Time
 					unlanded = append(unlanded, participant.Name)
 				}
 			}
+			message := "closed without landing evidence; the gate was waived, not met"
+			if len(unlanded) > 0 {
+				message = fmt.Sprintf("closed without landing evidence for %s; the gate was waived, not met", strings.Join(unlanded, ", "))
+			}
 			findings = append(findings, Finding{
 				Rule: "changeset/closed-unlanded", Severity: SeverityWarn, Subject: set.ID,
-				Message: fmt.Sprintf(
-					"closed without landing evidence for %s; the gate was waived, not met",
-					strings.Join(unlanded, ", ")),
+				Message: message,
 			})
 		}
 		if set.Status == changeset.StatusClosed && len(set.Knowledge) == 0 && strings.TrimSpace(set.NoRecordReason) == "" {
