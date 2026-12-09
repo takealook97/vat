@@ -550,6 +550,11 @@ What it removes, each only when every condition holds:
   `held` with `--data` too: an ignored path holds another repository, and clean
   never deletes one. Right before removal its status, ignored files, index flags and
 HEAD are read again; a HEAD other than the one inspected makes it `blocked`.
+  A linked worktree at the root or a governed repository's path is always
+  `retained`, locked or not, and never unlocked; its work is first reported as
+  a main tree's is (uncommitted or untracked paths, an operation in progress,
+  commits of its HEAD on no remote-tracking ref), without counting stashes
+  again and without holding its HEAD to the landing target.
 Removed with `git worktree remove <path>`, never `--force`.
 - **A local branch**: not protected, not checked out in a worktree that stays,
   and landed. Strictly behind the target, it goes. Level with the target, it

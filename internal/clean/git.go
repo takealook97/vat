@@ -371,27 +371,39 @@ func (p *repoPlan) landingRev(ctx context.Context, remote, branch string, apply 
 
 // judgeMainTree reports the work in the main worktree; it is never removed.
 func (p *repoPlan) judgeMainTree(ctx context.Context, ws *workspace.Workspace, tree gitx.Worktree) {
-	name := displayPath(ws, p.repo.dir)
-	if n, err := gitx.WorkingTreeEntries(ctx, p.repo.dir); err != nil {
-		p.add(KindTree, name, StateBlocked, "could not read status: "+gitx.Redact(err.Error()))
+	p.judgeKeptTree(ctx, KindTree, "HEAD", displayPath(ws, p.repo.dir), p.repo.dir, tree.Head, true)
+}
+
+// judgeKeptTree reports the unfinished work in a working tree clean never
+// removes: uncommitted or untracked paths, an operation in progress, and
+// commits of its HEAD on no remote-tracking ref. Its HEAD is not held to the
+// landing target, because a governed repository sits on whatever branch its
+// manifest entry names. Stashes live in the common directory, so only the main
+// tree counts them; a linked tree counting them again would report one stash
+// twice.
+func (p *repoPlan) judgeKeptTree(ctx context.Context, kind, commits, name, dir, head string, stashes bool) {
+	if n, err := gitx.WorkingTreeEntries(ctx, dir); err != nil {
+		p.add(kind, name, StateBlocked, "could not read status: "+gitx.Redact(err.Error()))
 	} else if n > 0 {
-		p.add(KindTree, name, StateUnlanded, fmt.Sprintf("%d uncommitted or untracked paths", n))
+		p.add(kind, name, StateUnlanded, fmt.Sprintf("%d uncommitted or untracked paths", n))
 	}
-	if op := gitx.InterruptedOperation(p.repo.dir); op != "" {
-		p.add(KindTree, name, StateUnlanded, "a "+op+" is in progress")
+	if op := gitx.InterruptedOperation(dir); op != "" {
+		p.add(kind, name, StateUnlanded, "a "+op+" is in progress")
 	}
-	if n, err := gitx.StashCount(ctx, p.repo.dir); err != nil {
-		p.add(KindStash, "stash", StateBlocked, "could not read stashes: "+gitx.Redact(err.Error()))
-	} else if n > 0 {
-		p.add(KindStash, "stash", StateUnlanded, fmt.Sprintf("%d stash entries", n))
+	if stashes {
+		if n, err := gitx.StashCount(ctx, dir); err != nil {
+			p.add(KindStash, "stash", StateBlocked, "could not read stashes: "+gitx.Redact(err.Error()))
+		} else if n > 0 {
+			p.add(KindStash, "stash", StateUnlanded, fmt.Sprintf("%d stash entries", n))
+		}
 	}
-	if tree.Head == "" || !gitx.RevisionExists(ctx, p.repo.dir, "HEAD") {
+	if head == "" || !gitx.RevisionExists(ctx, dir, "HEAD") {
 		return
 	}
-	if n, err := gitx.UnpushedCommits(ctx, p.repo.dir); err != nil {
-		p.add(KindCommits, "HEAD", StateBlocked, "could not count unpushed commits: "+gitx.Redact(err.Error()))
+	if n, err := gitx.UnpushedCommits(ctx, dir); err != nil {
+		p.add(KindCommits, commits, StateBlocked, "could not count unpushed commits: "+gitx.Redact(err.Error()))
 	} else if n > 0 {
-		p.add(KindCommits, "HEAD", StateUnlanded, fmt.Sprintf("%d commits on no remote-tracking ref", n))
+		p.add(KindCommits, commits, StateUnlanded, fmt.Sprintf("%d commits on no remote-tracking ref", n))
 	}
 }
 
@@ -409,6 +421,12 @@ func (p *repoPlan) judgeLinkedTree(
 	case tree.Bare:
 		return false
 	case p.protectedPath(tree.Path):
+		// A governed repository's tree holds the same work whether git made it
+		// a main or a linked worktree; returning here unread let a dirty one
+		// pass. Its work is a tree item, as the main tree's is, so apply's
+		// merge by kind and name keeps it beside the retained line. It is
+		// still never removed and never unlocked.
+		p.judgeKeptTree(ctx, KindTree, name, name, tree.Path, tree.Head, false)
 		p.add(KindWorktree, name, StateRetained, "it is the workspace root or a governed repository")
 		return false
 	case within(opts.WorkingDir, tree.Path):
