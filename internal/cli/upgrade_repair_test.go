@@ -270,3 +270,23 @@ func TestAFailedRepairIsReportedApartFromTheInstall(t *testing.T) {
 		t.Errorf("exit %d\n%s", code, output)
 	}
 }
+
+func TestUpgradeTakesOnlyAWellFormedVersionFromTheInstalledBinary(t *testing.T) {
+	for _, answer := range []string{"v0.9.1+", "v0.9.1-", "v0.9.1+garbage/metadata", "", "v0.9.1\nv0.9.2"} {
+		t.Run("refuses "+strings.ReplaceAll(answer, "\n", `\n`), func(t *testing.T) {
+			h := adoptedFixture(t)
+			fake, _ := setUpUpgrade(t, answer)
+
+			code, output := runUpgrade(t, h.root, h.root, false)
+
+			if code != ExitOK || len(fake.repairs()) != 0 || !strings.Contains(output, "run vat repair in each workspace") {
+				t.Errorf("exit %d, repairs %q\n%s", code, fake.repairs(), output)
+			}
+		})
+	}
+	for _, answer := range []string{"v0.9.1", "0.9.1", "v0.8.2-7-gaae7c2b", "v0.9.0-rc.1+build.5", "v0.8.2-7-gaae7c2b-dirty"} {
+		if got, ok := parseShortVersion([]byte(answer + "\n")); !ok || got != answer {
+			t.Errorf("%q was read as %q, %v", answer, got, ok)
+		}
+	}
+}

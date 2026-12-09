@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -191,13 +192,21 @@ func verifiedVersion(ctx context.Context, cwd, binary, running string) (string, 
 	return installed, isNewer(installed, running)
 }
 
+// wellFormedVersion is the whole of a version answer: optional v, three
+// numbers, an optional "-" part and an optional "+" part, each made of
+// non-empty dot-separated identifiers. The constraint parser alone is too
+// lenient: it accepts "v0.9.1+" and drops invalid metadata before comparing,
+// which let a garbled answer start a repair.
+var wellFormedVersion = regexp.MustCompile(
+	`^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$`)
+
 // parseShortVersion reads what `vat version --short` prints: one bare version
 // and nothing else. The plain `vat version` line carries the product name and
 // the build identity, and reading that as a version is how a newer binary was
 // once never judged newer, so anything with more than one word is refused.
 func parseShortVersion(output []byte) (string, bool) {
 	answer := strings.TrimSpace(string(output))
-	if answer == "" || strings.ContainsAny(answer, " \t\r\n") {
+	if !wellFormedVersion.MatchString(answer) {
 		return "", false
 	}
 	if _, err := manifest.ParseConstraint("=" + answer); err != nil {

@@ -1390,7 +1390,11 @@ resolved path for both calls that follow. It runs that binary's
 running one and the current directory is inside a workspace does it run that
 binary's `vat repair` there, from the same working directory, with `--quiet`
 passed on. A binary that fails `version --short` or answers anything but a
-version is not newer. Otherwise it prints
+version is not newer. A version is the whole trimmed line: an optional `v`,
+three dot-separated numbers, then an optional `-` part and an optional `+`
+part, each made of non-empty dot-separated identifiers of letters, digits and
+hyphens. `v0.9.1+`, `v0.9.1-` and `v0.9.1+a/b` are not versions, while
+`v0.8.2-7-gaae7c2b` and `v0.8.2-7-gaae7c2b-dirty` are. Otherwise it prints
 `run vat repair in each workspace`. A failed repair is reported apart from the
 install, which still succeeded, and exits `1`.
 
