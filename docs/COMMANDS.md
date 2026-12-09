@@ -493,12 +493,15 @@ says so. `--apply` fetches `<remote>` (default `origin`) in each repository
 without pruning, reads the live branch tips with `git ls-remote --heads`, removes
 what is proven finished, then inspects again so the report and the exit code
 describe what is left. When the fetch or the listing fails, every git item of
-that repository is `blocked` and nothing in it is removed; docker still runs.
+that repository that would have been `removable` or `held` is `blocked`, an
+item already `unlanded` or `blocked` for a reason of its own keeps that state
+and reason, a coverage line says the remote could not be read, and nothing in
+it is removed; docker still runs.
 
 Before any fetch, every value of `remote.<remote>.fetch` is read. One whose
 destination is not under `refs/remotes/<remote>/` would let the fetch move a
-local branch, so the repository is not fetched and its git items are `blocked`,
-in the plan too; the reason names the key, never its value. A refspec without a
+local branch, so the repository is not fetched and its git items are `blocked`
+the same way, in the plan too; the reason names the key, never its value. A refspec without a
 destination, a negative refspec, and extra refspecs into
 `refs/remotes/<remote>/` are fine.
 
@@ -508,7 +511,8 @@ branch has not landed. The plan reads the cached tracking ref, and a missing one
 is `blocked`. `--apply` instead judges against the commit `git ls-remote --heads`
 reports for that branch in this run: a target the remote no longer has, or whose
 reported commit is not present after the fetch (the remote moved during the run,
-or the refspecs do not cover it), makes the repository's git items `blocked`. Every
+or the refspecs do not cover it), makes the repository's git items `blocked` the
+same way. Every
 git command clean runs sets `GIT_NO_REPLACE_OBJECTS=1` and runs without the
 repository-local variables Git names (`git rev-parse --local-env-vars`), so a
 local replacement object, an inherited `GIT_GRAFT_FILE` or `GIT_SHALLOW_FILE`,
@@ -597,7 +601,8 @@ When several inspected entries (the root, governed repositories, their linked
 worktrees) share one Git common directory, they are inspected once, and every
 entry's landing target and the workspace default are protected there. Landing
 is named by the target of the entry that owns the main worktree; when the
-entries' targets differ, work must be an ancestor of every one of them.
+entries' targets differ, work must be an ancestor of every one of them, a
+branch's tip and a linked worktree's HEAD, detached or not, alike.
 
 Never removed: the main worktree and its current branch, an unpushed commit, an
 unmerged branch, a stash, a dirty tree, a locked or missing worktree (never
