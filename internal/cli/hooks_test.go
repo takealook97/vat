@@ -334,3 +334,33 @@ func TestDoctorIsUnchangedUntilTheCloneOptsIn(t *testing.T) {
 		t.Errorf("doctor after remove differs from a clone that never opted in:\n%s\n---\n%s", never, removed)
 	}
 }
+
+func TestHooksRefuseABinaryTheWorkspaceDoesNotAdmit(t *testing.T) {
+	isolateGitConfig(t)
+	h := pinned(t, ">=0.8.0 <0.9.0")
+	gitState := func() string {
+		hooksDir, err := os.ReadDir(h.path(".git", "hooks"))
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		names := make([]string, 0, len(hooksDir))
+		for _, entry := range hooksDir {
+			names = append(names, entry.Name())
+		}
+		return readFile(t, h.path(".git", "config")) + "\n" + strings.Join(names, ",")
+	}
+	before, beforeGit := snapshot(t, h.root), gitState()
+
+	for _, args := range [][]string{{"hooks", "install"}, {"hooks", "check"}, {"hooks", "remove"}} {
+		code, output := h.runAs("0.9.0", args...)
+
+		if code == ExitOK || !strings.Contains(output, "vat repair") {
+			t.Errorf("vat %s exit = %d under a vat the workspace does not admit:\n%s",
+				strings.Join(args, " "), code, output)
+		}
+	}
+	assertUnchanged(t, before, snapshot(t, h.root))
+	if got := gitState(); got != beforeGit {
+		t.Errorf("git config or hooks changed:\n%s\nwant\n%s", got, beforeGit)
+	}
+}
