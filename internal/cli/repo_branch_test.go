@@ -17,7 +17,6 @@ func TestRepoListJSONEffectiveBranches(t *testing.T) {
 	}
 	h.mustRun("repo", "add", "first", "--origin", "https://example.invalid/first", "--no-clone")
 	h.mustRun("repo", "add", "second", "--origin", "https://example.invalid/second", "--branch", "develop", "--no-clone")
-	_, textBefore := h.run("repo", "list")
 	_, output, stderr := h.runSplit("repo", "list")
 	var old []manifest.Repo
 	if err := json.Unmarshal([]byte(output), &old); err != nil || len(old) != 2 {
@@ -40,8 +39,17 @@ func TestRepoListJSONEffectiveBranches(t *testing.T) {
 			t.Errorf("row = %+v, want effective %q", row, want)
 		}
 	}
-	_, textAfter := h.run("repo", "list")
-	if textBefore != textAfter {
-		t.Fatal("text output changed")
+	// Recorded from 1199d5e~1, before the JSON rows gained their two fields.
+	// Literals, so the comparison cannot pass by running the changed code twice.
+	const wantText = "NAME    ROLE     GROUP  BRANCH   STATE    ORIGIN\n" +
+		"first   product         main     missing  https://example.invalid/first\n" +
+		"second  product         develop  missing  https://example.invalid/second\n"
+	const wantTSV = "first\tproduct\t\tmain\tmissing\thttps://example.invalid/first\n" +
+		"second\tproduct\t\tdevelop\tmissing\thttps://example.invalid/second\n"
+	if _, text := h.run("repo", "list"); text != wantText {
+		t.Fatalf("text output changed:\n%q", text)
+	}
+	if _, tsv := h.run("repo", "list", "--format", "tsv"); tsv != wantTSV {
+		t.Fatalf("tsv output changed:\n%q", tsv)
 	}
 }
