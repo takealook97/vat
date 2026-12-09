@@ -302,7 +302,14 @@ func HasStash(ctx context.Context, dir string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return strings.TrimSpace(string(out)) != "", nil
+	// The pattern also matches refs below it, and refs/stash/backup is not a
+	// stash.
+	for _, ref := range strings.Split(string(out), "\n") {
+		if strings.TrimSpace(ref) == "refs/stash" {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // configValues returns the values of every key matching pattern, none when

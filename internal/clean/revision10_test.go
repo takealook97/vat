@@ -134,3 +134,16 @@ func TestAWorktreeConfigurationFileOfAMovedWorktreeBlocksTheRepository(t *testin
 		t.Errorf("apply fetched or removed something:\n%s\n---\n%s", before, after)
 	}
 }
+
+// Only the ref named refs/stash is a stash.
+func TestARefBelowTheStashIsNotAStash(t *testing.T) {
+	f := newFixture(t)
+	git(t, f.root, "update-ref", "refs/stash/backup", "HEAD")
+	git(t, f.root, "config", "remote.origin.promisor", "true")
+
+	report := f.run(clean.Options{}, nil)
+
+	if got := item(report, clean.KindStash, "stash"); got.State != "" {
+		t.Errorf("a ref below refs/stash reported as a stash: %+v", got)
+	}
+}

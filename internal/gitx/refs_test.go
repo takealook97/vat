@@ -344,3 +344,18 @@ func TestPartialCloneFileReadsOnlyThatFile(t *testing.T) {
 		t.Errorf("the repository's own configuration = %v, %v; want false", got, err)
 	}
 }
+
+func TestHasStashNamesOnlyRefsStash(t *testing.T) {
+	dir := newRepo(t)
+	ctx := context.Background()
+
+	run(t, dir, "update-ref", "refs/stash/backup", "HEAD")
+	if got, err := gitx.HasStash(ctx, dir); err != nil || got {
+		t.Errorf("a ref below refs/stash = %v, %v; want false", got, err)
+	}
+	run(t, dir, "update-ref", "-d", "refs/stash/backup")
+	run(t, dir, "update-ref", "refs/stash", "HEAD")
+	if got, err := gitx.HasStash(ctx, dir); err != nil || !got {
+		t.Errorf("refs/stash = %v, %v; want true", got, err)
+	}
+}
