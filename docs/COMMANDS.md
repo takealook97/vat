@@ -592,6 +592,13 @@ is one coverage line, never a claim that nothing is there.
 
 What the judgement does not cover: tags, reflog-only commits, submodules,
 repositories the workspace does not govern, and the rest of the machine.
+Removing a branch or a worktree also drops its reflog, and clean does not judge
+reflog-only commits: a commit named only by that reflog is named by no ref
+afterwards, and survives only until git collects unreachable objects.
+
+Every recheck runs right before its removal command, but the window between the
+last recheck and the removal cannot be closed from outside git and docker: a
+change made in that instant is not seen.
 
 | State | Meaning |
 | --- | --- |
