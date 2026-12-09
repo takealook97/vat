@@ -2,7 +2,9 @@ package gitx
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"strings"
 )
@@ -259,7 +261,21 @@ func HasCommit(ctx context.Context, dir, rev string) bool {
 // extensions.partialclone key present. In such a repository looking up a missing
 // object can fetch it from the remote, so a read is no longer local.
 func PartialClone(ctx context.Context, dir string) (bool, error) {
-	promisors, err := configValues(ctx, dir, "--type=bool", `^remote\..*\.promisor$`)
+	return partialClone(ctx, dir)
+}
+
+// PartialCloneFile is PartialClone read from one configuration file alone,
+// such as a worktree's config.worktree. A missing file has no key and is not
+// an error.
+func PartialCloneFile(ctx context.Context, dir, file string) (bool, error) {
+	if _, err := os.Stat(file); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return partialClone(ctx, dir, "--file", file)
+}
+
+func partialClone(ctx context.Context, dir string, scope ...string) (bool, error) {
+	promisors, err := configValues(ctx, dir, scope, "--type=bool", `^remote\..*\.promisor$`)
 	if err != nil {
 		return false, err
 	}
@@ -268,7 +284,7 @@ func PartialClone(ctx context.Context, dir string) (bool, error) {
 			return true, nil
 		}
 	}
-	set, err := configValues(ctx, dir, "", `^(extensions\.partialclone|remote\..*\.partialclonefilter)$`)
+	set, err := configValues(ctx, dir, scope, "", `^(extensions\.partialclone|remote\..*\.partialclonefilter)$`)
 	if err != nil {
 		return false, err
 	}
@@ -291,8 +307,8 @@ func HasStash(ctx context.Context, dir string) (bool, error) {
 
 // configValues returns the values of every key matching pattern, none when
 // no key matches.
-func configValues(ctx context.Context, dir, typ, pattern string) ([]string, error) {
-	args := []string{"config", "-z"}
+func configValues(ctx context.Context, dir string, scope []string, typ, pattern string) ([]string, error) {
+	args := append([]string{"config", "-z"}, scope...)
 	if typ != "" {
 		args = append(args, typ)
 	}

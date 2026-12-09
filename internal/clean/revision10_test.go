@@ -1,6 +1,7 @@
 package clean_test
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -103,5 +104,33 @@ func TestAProjectStopsOnceOneOfItsContainersIsBlocked(t *testing.T) {
 		if got := item(report, kind, label); got.State != clean.StateRemoved {
 			t.Errorf("%s in the other project: %+v", name, got)
 		}
+	}
+}
+
+// A linked worktree moved by hand leaves its registration pointing nowhere,
+// but its configuration file stays in the common directory and the moved
+// checkout still follows it.
+func TestAWorktreeConfigurationFileOfAMovedWorktreeBlocksTheRepository(t *testing.T) {
+	f := newFixture(t)
+	f.topic("done")
+	f.land("done")
+	tree := f.worktree("tree", "", "main")
+	git(t, f.root, "config", "extensions.worktreeConfig", "true")
+	git(t, tree, "config", "--worktree", "remote.origin.promisor", "true")
+	if err := os.Rename(tree, tree+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshot(t, f.root)
+
+	report := f.run(clean.Options{Apply: true}, nil)
+
+	if !hasRef(f.root, "refs/heads/done") {
+		t.Fatal("a landed branch was removed in a repository a worktree configuration makes partial")
+	}
+	if got := item(report, clean.KindBranch, "done"); got.State != clean.StateBlocked {
+		t.Errorf("done: %+v", got)
+	}
+	if after := snapshot(t, f.root); after != before {
+		t.Errorf("apply fetched or removed something:\n%s\n---\n%s", before, after)
 	}
 }

@@ -327,3 +327,20 @@ func TestPartialCloneFailsOnAPromisorThatIsNotABoolean(t *testing.T) {
 		t.Error("an unreadable promisor value was taken as an answer")
 	}
 }
+
+func TestPartialCloneFileReadsOnlyThatFile(t *testing.T) {
+	dir := newRepo(t)
+	file := filepath.Join(t.TempDir(), "config.worktree")
+	ctx := context.Background()
+
+	if got, err := gitx.PartialCloneFile(ctx, dir, file); err != nil || got {
+		t.Errorf("a missing file = %v, %v; want false, nil", got, err)
+	}
+	run(t, dir, "config", "--file", file, "remote.origin.partialclonefilter", "")
+	if got, err := gitx.PartialCloneFile(ctx, dir, file); err != nil || !got {
+		t.Errorf("a file with an empty filter = %v, %v; want true", got, err)
+	}
+	if got, err := gitx.PartialClone(ctx, dir); err != nil || got {
+		t.Errorf("the repository's own configuration = %v, %v; want false", got, err)
+	}
+}

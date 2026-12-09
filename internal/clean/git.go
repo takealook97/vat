@@ -196,16 +196,47 @@ func lazyFetching(ctx context.Context, dir string) string {
 		}
 		dirs = append(dirs, tree.Path)
 	}
+	const partialReason = "it is a partial clone, where a lookup could fetch from the remote, so nothing here was judged or fetched"
 	for _, d := range dirs {
 		partial, err := gitx.PartialClone(ctx, d)
 		switch {
 		case err != nil:
 			return unread
 		case partial:
-			return "it is a partial clone, where a lookup could fetch from the remote, so nothing here was judged or fetched"
+			return partialReason
+		}
+	}
+	// A worktree moved by hand is no longer where its registration says, but
+	// its configuration file stays in the common directory and the moved
+	// checkout still follows it.
+	files, err := worktreeConfigFiles(ctx, dir)
+	if err != nil {
+		return unread
+	}
+	for _, file := range files {
+		partial, err := gitx.PartialCloneFile(ctx, dir, file)
+		switch {
+		case err != nil:
+			return unread
+		case partial:
+			return partialReason
 		}
 	}
 	return ""
+}
+
+// worktreeConfigFiles lists the worktree configuration files of the
+// repository that exist: the main worktree's and every linked one's.
+func worktreeConfigFiles(ctx context.Context, dir string) ([]string, error) {
+	common, err := gitx.CommonDir(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	linked, err := filepath.Glob(filepath.Join(common, "worktrees", "*", "config.worktree"))
+	if err != nil {
+		return nil, err
+	}
+	return append([]string{filepath.Join(common, "config.worktree")}, linked...), nil
 }
 
 // landing is what work must reach to count as landed.
