@@ -232,11 +232,20 @@ func worktreeConfigFiles(ctx context.Context, dir string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	linked, err := filepath.Glob(filepath.Join(common, "worktrees", "*", "config.worktree"))
+	files := []string{filepath.Join(common, "config.worktree")}
+	// A directory listing, not a glob: a common directory whose path holds [,
+	// * or ? would match nothing as a pattern and hide a partial clone.
+	entries, err := os.ReadDir(filepath.Join(common, "worktrees"))
+	if errors.Is(err, os.ErrNotExist) {
+		return files, nil
+	}
 	if err != nil {
 		return nil, err
 	}
-	return append([]string{filepath.Join(common, "config.worktree")}, linked...), nil
+	for _, entry := range entries {
+		files = append(files, filepath.Join(common, "worktrees", entry.Name(), "config.worktree"))
+	}
+	return files, nil
 }
 
 // landing is what work must reach to count as landed.

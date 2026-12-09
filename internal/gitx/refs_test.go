@@ -345,6 +345,19 @@ func TestPartialCloneFileReadsOnlyThatFile(t *testing.T) {
 	}
 }
 
+func TestPartialCloneFileFollowsAnInclude(t *testing.T) {
+	dir := newRepo(t)
+	tmp := t.TempDir()
+	included := filepath.Join(tmp, "promisor.conf")
+	file := filepath.Join(tmp, "config.worktree")
+	run(t, dir, "config", "--file", included, "remote.origin.promisor", "true")
+	run(t, dir, "config", "--file", file, "include.path", included)
+
+	if got, err := gitx.PartialCloneFile(context.Background(), dir, file); err != nil || !got {
+		t.Errorf("a file that only includes the key = %v, %v; want true", got, err)
+	}
+}
+
 func TestHasStashNamesOnlyRefsStash(t *testing.T) {
 	dir := newRepo(t)
 	ctx := context.Background()

@@ -271,7 +271,9 @@ func PartialCloneFile(ctx context.Context, dir, file string) (bool, error) {
 	if _, err := os.Stat(file); errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
-	return partialClone(ctx, dir, "--file", file)
+	// --file alone does not follow include.path; a worktree configuration may
+	// reach the key only through one.
+	return partialClone(ctx, dir, "--file", file, "--includes")
 }
 
 func partialClone(ctx context.Context, dir string, scope ...string) (bool, error) {

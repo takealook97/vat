@@ -2,6 +2,7 @@ package clean_test
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -126,6 +127,76 @@ func TestAWorktreeConfigurationFileOfAMovedWorktreeBlocksTheRepository(t *testin
 
 	if !hasRef(f.root, "refs/heads/done") {
 		t.Fatal("a landed branch was removed in a repository a worktree configuration makes partial")
+	}
+	if got := item(report, clean.KindBranch, "done"); got.State != clean.StateBlocked {
+		t.Errorf("done: %+v", got)
+	}
+	if after := snapshot(t, f.root); after != before {
+		t.Errorf("apply fetched or removed something:\n%s\n---\n%s", before, after)
+	}
+}
+
+// A common directory whose name holds glob metacharacters must still have its
+// worktree configuration read.
+func TestAWorktreeConfigurationIsReadUnderARootNamedWithBrackets(t *testing.T) {
+	f := newFixture(t)
+	bracketed := filepath.Join(f.base, "work[1]space")
+	if err := os.Rename(f.root, bracketed); err != nil {
+		t.Fatal(err)
+	}
+	f.root = bracketed
+	f.ws.Root = bracketed
+	f.topic("done")
+	f.land("done")
+	tree := f.worktree("tree", "", "main")
+	git(t, f.root, "config", "extensions.worktreeConfig", "true")
+	git(t, tree, "config", "--worktree", "remote.origin.promisor", "true")
+	if err := os.Rename(tree, tree+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshot(t, f.root)
+
+	plan := f.run(clean.Options{}, nil)
+	if got := item(plan, clean.KindBranch, "done"); got.State != clean.StateBlocked {
+		t.Errorf("plan: done: %+v", got)
+	}
+	report := f.run(clean.Options{Apply: true}, nil)
+
+	if !hasRef(f.root, "refs/heads/done") {
+		t.Fatal("a landed branch was removed in a repository its worktree configuration makes partial")
+	}
+	if got := item(report, clean.KindBranch, "done"); got.State != clean.StateBlocked {
+		t.Errorf("done: %+v", got)
+	}
+	if after := snapshot(t, f.root); after != before {
+		t.Errorf("apply fetched or removed something:\n%s\n---\n%s", before, after)
+	}
+}
+
+// git config --file does not follow includes by itself, so a key a worktree
+// configuration reaches through include.path would otherwise go unseen.
+func TestAWorktreeConfigurationIncludingAPromisorBlocksTheRepository(t *testing.T) {
+	f := newFixture(t)
+	f.topic("done")
+	f.land("done")
+	tree := f.worktree("tree", "", "main")
+	included := filepath.Join(f.base, "promisor.conf")
+	git(t, f.root, "config", "--file", included, "remote.origin.promisor", "true")
+	git(t, f.root, "config", "extensions.worktreeConfig", "true")
+	git(t, tree, "config", "--worktree", "include.path", included)
+	if err := os.Rename(tree, tree+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshot(t, f.root)
+
+	plan := f.run(clean.Options{}, nil)
+	if got := item(plan, clean.KindBranch, "done"); got.State != clean.StateBlocked {
+		t.Errorf("plan: done: %+v", got)
+	}
+	report := f.run(clean.Options{Apply: true}, nil)
+
+	if !hasRef(f.root, "refs/heads/done") {
+		t.Fatal("a landed branch was removed in a repository its worktree configuration makes partial")
 	}
 	if got := item(report, clean.KindBranch, "done"); got.State != clean.StateBlocked {
 		t.Errorf("done: %+v", got)
