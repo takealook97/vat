@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -87,4 +88,61 @@ func TestRepairWritesNothingWhenTheRequiresTextCannotBeRewritten(t *testing.T) {
 			assertModesUnchanged(t, beforeModes, modes(t, h.root))
 		})
 	}
+}
+
+func TestRepairKeepsTheManifestsPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows keeps no POSIX permission bits to preserve")
+	}
+	h := pinned(t, ">=0.8.0 <0.9.0")
+	if err := os.Chmod(h.path("vat.yaml"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if code, output := h.runAs("0.9.0", "repair"); code != ExitOK {
+		t.Fatalf("exit %d:\n%s", code, output)
+	}
+
+	info, err := os.Stat(h.path("vat.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Errorf("vat.yaml is %v after widening, want -rw-------", info.Mode().Perm())
+	}
+	if !strings.Contains(readFile(t, h.path("vat.yaml")), "<0.10.0") {
+		t.Error("the range was not widened")
+	}
+}
+
+func TestRepairRefusesALinkedManifest(t *testing.T) {
+	h := pinned(t, ">=0.8.0 <0.9.0")
+	target := filepath.Join(t.TempDir(), "vat.yaml")
+	content := readFile(t, h.path("vat.yaml"))
+	writeFile(t, target, content)
+	if err := os.Remove(h.path("vat.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, h.path("vat.yaml")); err != nil {
+		t.Skipf("this platform cannot create a symbolic link without privilege: %v", err)
+	}
+	if err := os.Remove(h.path("CLAUDE.md")); err != nil {
+		t.Fatal(err)
+	}
+	before, beforeModes := snapshot(t, h.root), modes(t, h.root)
+
+	code, output := h.runAs("0.9.0", "repair")
+
+	if code == ExitOK || !strings.Contains(output, "symbolic link") {
+		t.Errorf("exit %d:\n%s", code, output)
+	}
+	info, err := os.Lstat(h.path("vat.yaml"))
+	if err != nil || info.Mode()&fs.ModeSymlink == 0 {
+		t.Fatalf("the link was replaced: %v", err)
+	}
+	if got := readFile(t, target); got != content {
+		t.Errorf("repair wrote through the link:\n%s", got)
+	}
+	assertUnchanged(t, before, snapshot(t, h.root))
+	assertModesUnchanged(t, beforeModes, modes(t, h.root))
 }

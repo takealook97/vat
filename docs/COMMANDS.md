@@ -328,7 +328,10 @@ has another form, admits an older line, `--keep-requires` was given, the
 running version is not a release, or the scalar's text is in a form vat does
 not rewrite (a flow mapping, an anchor, a quoted key), it writes nothing in any
 step, says why in one line, naming the constraint to write by hand, and exits
-`1`; `--check` reports the same and plans no change to `vat.yaml`. If the
+`1`; `--check` reports the same and plans no change to `vat.yaml`. A
+`vat.yaml` that is a symbolic link is never rewritten, neither replaced nor
+written through, and counts as such a form. The widening keeps the file's
+permission bits. If the
 widening itself fails to write, the steps after it do not run.
 
 `--check` writes nothing, creates no lock file and no `.vat/` directory, and

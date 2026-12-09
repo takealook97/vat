@@ -205,7 +205,8 @@ func (w *Workspace) SaveManifest(next manifest.Manifest) error {
 // SaveRequires rewrites only the requires.vat scalar of the manifest on disk.
 //
 // SaveManifest re-encodes the whole file, which a reviewer would see as every
-// comment and quote in it changing. This keeps every other byte, and holds the same lock and the same comparison with what
+// comment and quote in it changing. This keeps every other byte and the file's
+// permission bits, and holds the same lock and the same comparison with what
 // was read, so a manifest edited since this command opened it is refused
 // rather than overwritten.
 func (w *Workspace) SaveRequires(next manifest.Requires) error {
@@ -238,6 +239,17 @@ func (w *Workspace) ProveRequires(next manifest.Requires) error {
 // requiresRewrite computes the bytes SaveRequires would write from what is on
 // disk now, and the permission bits to write them with.
 func (w *Workspace) requiresRewrite(next manifest.Requires) ([]byte, os.FileMode, bool, error) {
+	info, err := os.Lstat(w.ManifestPath())
+	if err != nil {
+		return nil, 0, false, err
+	}
+	// Replacing a link with a regular file would silently detach the manifest
+	// from wherever the team keeps it; writing through it would change a file
+	// outside the workspace.
+	if info.Mode()&os.ModeSymlink != 0 {
+		return nil, 0, false, fmt.Errorf(
+			"%s is a symbolic link, and vat rewrites requires.vat only in a regular file", manifest.FileName)
+	}
 	current, err := os.ReadFile(w.ManifestPath())
 	if err != nil {
 		return nil, 0, false, err
@@ -250,7 +262,7 @@ func (w *Workspace) requiresRewrite(next manifest.Requires) ([]byte, os.FileMode
 	if err != nil {
 		return nil, 0, false, err
 	}
-	return body, fsx.DefaultFileMode, !bytes.Equal(body, current), nil
+	return body, info.Mode().Perm(), !bytes.Equal(body, current), nil
 }
 
 // Select resolves a selector against the manifest.

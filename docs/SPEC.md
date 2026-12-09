@@ -228,7 +228,9 @@ constraint has another form, admits an older line, the person asked to keep it,
 or the running version is not a release, it **MUST** write nothing at all and
 refuse. The same holds when the manifest's text cannot be rewritten in place:
 the tool **MUST** prove the edit against the bytes on disk before any write,
-and **MUST NOT** write anything else when the edit fails. A tool too old for the constraint is refused by the repair command as
+and **MUST NOT** write anything else when the edit fails. It **MUST** keep the
+manifest's permission bits, and **MUST NOT** rewrite a manifest that is a
+symbolic link, neither replacing the link nor writing through it. A tool too old for the constraint is refused by the repair command as
 by every other.
 
 The widened range is a working-tree edit. vat does not stage, commit, or push
