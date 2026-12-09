@@ -29,6 +29,20 @@ const DefaultDirMode fs.FileMode = 0o755
 // directory followed by a rename, so readers observe either the old content or
 // the new content and never a truncated blend of the two.
 func WriteFileAtomic(path string, data []byte, mode fs.FileMode) error {
+	return WriteFileAtomicChecked(path, data, mode, nil)
+}
+
+// WriteFileAtomicChecked is WriteFileAtomic with one question asked at the last
+// moment: check runs after the temporary file is written, synced, closed and
+// given its mode, and immediately before the rename. When it fails, the
+// temporary file is removed, path is left untouched, and the failure is
+// returned wrapped, so errors.Is still answers about it.
+//
+// The check sits there because everything slow has already happened. A check
+// made before staging leaves the whole write inside the window in which
+// another writer's edit can arrive and be replaced; here the window is the
+// interval between the check and the rename, and nothing else.
+func WriteFileAtomicChecked(path string, data []byte, mode fs.FileMode, check func() error) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, DefaultDirMode); err != nil {
 		return err
@@ -57,6 +71,11 @@ func WriteFileAtomic(path string, data []byte, mode fs.FileMode) error {
 	}
 	if err := os.Chmod(tmpName, mode); err != nil {
 		return failedOn("chmod", path, err)
+	}
+	if check != nil {
+		if err := check(); err != nil {
+			return fmt.Errorf("not replacing %s: %w", path, err)
+		}
 	}
 	if err := os.Rename(tmpName, path); err != nil {
 		return failedOn("rename", path, err)

@@ -129,3 +129,38 @@ func TestSaveUnchangedRefusesARecordEditedSinceItWasRead(t *testing.T) {
 		t.Fatal("missing file saved")
 	}
 }
+
+func TestSaveUnchangedKeepsAnEditThatLandsWhileTheReplacementIsStaged(t *testing.T) {
+	// Arrange
+	root := t.TempDir()
+	if err := Save(root, goldenSet()); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := Read(root, "CS-0007")
+	path := filepath.Join(root, Path("CS-0007"))
+	edited := append(append([]byte{}, snapshot.Bytes...), "# written while vat staged its copy\n"...)
+	original := afterStaging
+	t.Cleanup(func() { afterStaging = original })
+	afterStaging = func(string) {
+		if err := os.WriteFile(path, edited, 0o644); err != nil {
+			t.Error(err)
+		}
+	}
+	changed := snapshot.Set
+	changed.Notes = "x"
+
+	// Act
+	err := SaveUnchanged(root, changed, snapshot.Bytes)
+
+	// Assert
+	if !errors.Is(err, ErrConflict) {
+		t.Fatalf("err = %v, want ErrConflict", err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != string(edited) {
+		t.Fatal("the edit that landed during staging was overwritten")
+	}
+	entries, _ := os.ReadDir(filepath.Dir(path))
+	if len(entries) != 1 {
+		t.Errorf("directory holds %v; a temporary file was left", entries)
+	}
+}

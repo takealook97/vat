@@ -1,11 +1,13 @@
 package fsx_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/takealook97/vat/internal/fsx"
 )
@@ -476,5 +478,69 @@ func TestResolveExistingFollowsAnExistingAncestorLink(t *testing.T) {
 	got := fsx.ResolveExisting(filepath.Join(link, "not", "yet"))
 	if want := filepath.Join(resolvedReal, "not", "yet"); got != want {
 		t.Errorf("ResolveExisting = %s, want %s", got, want)
+	}
+}
+
+func TestWriteFileAtomicCheckedRefusesAtTheLastMomentAndLeavesTheTargetAlone(t *testing.T) {
+	// Arrange
+	dir := t.TempDir()
+	path := filepath.Join(dir, "record.yaml")
+	if err := os.WriteFile(path, []byte("editor\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(path, past, past); err != nil {
+		t.Fatal(err)
+	}
+	refusal := errors.New("changed since it was read")
+	staged := false
+
+	// Act
+	err := fsx.WriteFileAtomicChecked(path, []byte("vat\n"), fsx.DefaultFileMode, func() error {
+		entries, _ := os.ReadDir(dir)
+		staged = len(entries) == 2
+		return refusal
+	})
+
+	// Assert
+	if !errors.Is(err, refusal) {
+		t.Fatalf("err = %v, want it to wrap the check's error", err)
+	}
+	if !staged {
+		t.Error("the check ran before the replacement was staged")
+	}
+	if got, _ := os.ReadFile(path); string(got) != "editor\n" {
+		t.Errorf("target = %q, want the editor's bytes", got)
+	}
+	info, _ := os.Stat(path)
+	if !info.ModTime().Equal(past) {
+		t.Errorf("mtime = %v, want %v", info.ModTime(), past)
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 1 {
+		t.Errorf("directory holds %v; the temporary file survived a refusal", entries)
+	}
+}
+
+func TestWriteFileAtomicCheckedReplacesWhenTheCheckPasses(t *testing.T) {
+	// Arrange
+	dir := t.TempDir()
+	path := filepath.Join(dir, "record.yaml")
+	if err := os.WriteFile(path, []byte("old\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Act
+	err := fsx.WriteFileAtomicChecked(path, []byte("new\n"), fsx.DefaultFileMode, func() error { return nil })
+
+	// Assert
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != "new\n" {
+		t.Errorf("target = %q", got)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Errorf("directory holds %v", entries)
 	}
 }

@@ -1254,9 +1254,10 @@ exits 1 when any record conflicted or failed. An identifier, `--knowledge`, a
 blank reason, or a date that is not a real calendar day is a usage error.
 `--json` prints `applied` and the `written`, `skipped`, `conflicted`, `errored`,
 and `not_applicable` lists, which together name every changeset with its reason.
-The comparison runs immediately before the atomic write. The single-record
-writers hold no lock, so neither does this command, and an edit that lands
-inside that instant is not detected.
+The replacement is written to a temporary file first, and the comparison runs
+right before the rename. The single-record writers hold no lock, so neither does
+this command, and an edit that lands between the comparison and the rename is
+not detected.
 
 `changeset/closed-unrecorded` warns when a closed record has neither knowledge links nor a
 reason. Authorising `decisions` alone do not satisfy it. The remedy is `vat changeset record <id> --knowledge <ids>` or

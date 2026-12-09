@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/takealook97/vat/internal/fsx"
 )
 
 // The commands that settle many records at once write a whole record to change
@@ -94,13 +96,35 @@ func read(root, id string) Snapshot {
 // it was read from, and returns ErrConflict otherwise, leaving the edit that
 // arrived in between in place. A record that vanished or cannot be read now is
 // a record that changed since it was read, so it is a conflict too.
+//
+// The replacement is encoded and staged first and the comparison runs right
+// before the rename, so the only edit that can still be lost is one that lands
+// between that comparison and the rename.
 func SaveUnchanged(root string, set Changeset, original []byte) error {
-	current, err := os.ReadFile(filepath.Join(root, Path(set.ID)))
+	if set.ID == "" {
+		return fmt.Errorf("a changeset needs an id")
+	}
+	if !ValidID(set.ID) {
+		return fmt.Errorf("%w: %s is not of the form CS-0001", ErrInvalidID, set.ID)
+	}
+	encoded, err := Encode(set)
 	if err != nil {
-		return fmt.Errorf("%s: %w (%w)", set.ID, ErrConflict, err)
+		return err
 	}
-	if !bytes.Equal(current, original) {
-		return fmt.Errorf("%s: %w", set.ID, ErrConflict)
-	}
-	return Save(root, set)
+	path := filepath.Join(root, Path(set.ID))
+	return fsx.WriteFileAtomicChecked(path, encoded, fsx.DefaultFileMode, func() error {
+		afterStaging(set.ID)
+		current, err := os.ReadFile(path)
+		if err != nil {
+			return fmt.Errorf("%s: %w (%w)", set.ID, ErrConflict, err)
+		}
+		if !bytes.Equal(current, original) {
+			return fmt.Errorf("%s: %w", set.ID, ErrConflict)
+		}
+		return nil
+	})
 }
+
+// afterStaging runs once the replacement is staged and before the comparison;
+// a test uses it to land an edit in the one place no fixture can reach.
+var afterStaging = func(string) {}
