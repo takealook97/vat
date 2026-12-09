@@ -270,7 +270,7 @@ The rules, and what each one prevents:
 | `brain/view-stale` | warn | a maintained view the generated index routes to, left behind by the records for longer than the review window |
 | `brain/source-external-governed` | error | a claim declaring its source external while the workspace governs it, which would exempt a checkable claim from every check |
 | `changeset/invalid` | error | a completion record that cannot be acted on |
-| `changeset/rollback-point-missing` | error | a recorded return point the repository no longer holds, so the way back the record promises does not exist; silenced once `rollback_lost` says why |
+| `changeset/rollback-point-missing` | error | a recorded return point the repository no longer holds, so the way back the record promises does not exist; silenced once `rollback_lost` says why; `vat changeset rollback-lost --reason "<text>"` lists every missing point and records the reason with `--apply` |
 | `changeset/rollback-lost-but-present` | warn | `rollback_lost` claims the way back is gone while the recorded return point still resolves |
 | `changeset/closed-unrecorded` | warn | a closed changeset with neither knowledge links nor a reason for producing no knowledge; use `vat changeset record <id> --knowledge <ids>` or `--no-record "<reason>"` |
 | `changeset/closed-unlanded` | warn | a changeset whose closing waived the landing gate, so the waiver stays visible |
@@ -1158,6 +1158,7 @@ vat changeset record    <id> (--knowledge <ids> | --no-record "<reason>")
 vat changeset record    --closed-before <YYYY-MM-DD> --no-record "<reason>" [--apply]
 vat changeset abandon   <id> [--reason <text>]
 vat changeset undo-plan <id>
+vat changeset rollback-lost [<id>] --reason "<text>" [--apply]
 ```
 
 `new` requires an objective. The objective is the one claim the record makes,
@@ -1270,6 +1271,22 @@ point, in reverse enrolment order. `vat` prints and never runs it. A repository
 whose participant records `rollback_lost` gets a `#` line naming it and the
 reason instead of a `git reset`, and the plan for the others is unchanged. The
 command has no `--json` form.
+
+`rollback-lost` records return points a person attests are lost, for every
+changeset, or for the one `<id>` names. vat lists what is missing from this
+clone; the person states what happened, in `--reason`, and a blank reason is a
+usage error. A participant with a `rollback_point` and no `rollback_lost` is
+listed only when its repository is cloned here, the clone is neither shallow nor
+partial, the point is a full object id, and `git cat-file -e` answers that the
+object is missing. A point that resolves is not listed. An uncloned repository,
+a shallow or partial clone, an abbreviated id, and a lookup that fails for any
+other reason are each skipped with why, never called lost. Without `--apply`
+nothing is written; with it the reason goes into `rollback_lost` under the same
+guards as `record --closed-before`: a record whose bytes differ from what vat
+would write for it is skipped, and one that changed between the read and the
+write is conflicted, keeps the edit, and makes the command exit 1. `--json`
+prints `applied` and the `written`, `skipped`, and `conflicted` lists, each item
+naming the changeset and the participant. No field is added to the record.
 
 See [CHANGESETS.md](CHANGESETS.md).
 
