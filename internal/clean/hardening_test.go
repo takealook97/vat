@@ -3,11 +3,13 @@ package clean_test
 import (
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
 	"github.com/takealook97/vat/internal/clean"
 	"github.com/takealook97/vat/internal/dockerx"
+	"github.com/takealook97/vat/internal/manifest"
 )
 
 func TestAnIndexThatHidesPathsFromStatusBlocksTheWorktree(t *testing.T) {
@@ -274,5 +276,80 @@ func TestARepositoryUnderAnIgnoredPathIsNeverDeleted(t *testing.T) {
 	}
 	if got := state(report, clean.KindWorktree, "../plain"); got != clean.StateRemoved {
 		t.Errorf("plain ignored content without a repository = %s", got)
+	}
+}
+
+func TestProtectedNamesIgnoreCaseAndCoverEveryReleaseDepth(t *testing.T) {
+	f := newFixture(t)
+	names := []string{"Main", "RELEASE/1.0", "release/2026/q1"}
+	packBranches(t, f.root, git(t, f.root, "rev-parse", "main~1"), names...)
+
+	for _, opts := range []clean.Options{{}, {Apply: true}} {
+		report := f.run(opts, nil)
+		for _, name := range names {
+			if got := item(report, clean.KindBranch, name); got.State != clean.StateRetained || got.Reason != "it is protected" {
+				t.Errorf("apply=%v: %s = %+v", opts.Apply, name, got)
+			}
+		}
+	}
+	for _, name := range names {
+		if !hasRef(f.root, "refs/heads/"+name) {
+			t.Errorf("%s was removed", name)
+		}
+	}
+}
+
+func TestRepositoriesSharingAGitDirectoryKeepEveryProtectedBranch(t *testing.T) {
+	f := newFixture(t)
+	landedAt := git(t, f.root, "rev-parse", "main~1")
+	git(t, f.root, "push", "--quiet", "origin", landedAt+":refs/heads/integration")
+	git(t, f.root, "branch", "integration", landedAt)
+	git(t, f.root, "worktree", "add", "--quiet", "--detach", filepath.Join(f.root, "api"), landedAt)
+	f.ws.Manifest.Repos = []manifest.Repo{
+		{Name: "api", Origin: "https://example.invalid/api.git", Role: manifest.RoleProduct, DefaultBranch: "integration"},
+	}
+	// Landed on main but not on integration: the sharers disagree.
+	git(t, f.root, "branch", "only-main", "main")
+	git(t, f.root, "branch", "-f", "only-main", "main")
+
+	report := f.run(clean.Options{Apply: true}, nil)
+
+	if got := item(report, clean.KindBranch, "integration"); got.State != clean.StateRetained {
+		t.Errorf("integration: %+v", got)
+	}
+	if !hasRef(f.root, "refs/heads/integration") {
+		t.Error("a protected branch of a sharing repository was removed")
+	}
+	if got := state(report, clean.KindBranch, "only-main"); got != clean.StateUnlanded {
+		t.Errorf("only-main = %s: %+v", got, report)
+	}
+}
+
+// packBranches writes branches straight into packed-refs, so names that differ
+// from existing ones only by case exist on a case-insensitive file system too.
+func packBranches(t *testing.T, dir, oid string, names ...string) {
+	t.Helper()
+	git(t, dir, "pack-refs", "--all")
+	path := filepath.Join(dir, ".git", "packed-refs")
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var header string
+	var lines []string
+	for _, line := range strings.Split(strings.TrimRight(string(content), "\n"), "\n") {
+		if strings.HasPrefix(line, "#") {
+			header = line
+			continue
+		}
+		lines = append(lines, line)
+	}
+	for _, name := range names {
+		lines = append(lines, oid+" refs/heads/"+name)
+	}
+	sort.Slice(lines, func(a, b int) bool { return strings.Fields(lines[a])[1] < strings.Fields(lines[b])[1] })
+	out := header + "\n" + strings.Join(lines, "\n") + "\n"
+	if err := os.WriteFile(path, []byte(out), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }

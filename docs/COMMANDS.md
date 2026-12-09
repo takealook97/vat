@@ -557,11 +557,19 @@ Removed with `git worktree remove <path>`, never `--force`.
 
 Protected branches, never removed locally or remotely: the landing target, the
 branch `refs/remotes/<remote>/HEAD` points at, the workspace default branch,
-`main`, `master`, `dev`, `develop`, `staging`, `production`, `release`,
-`release/*`, and every value of the repeatable local git config key
+`main`, `master`, `dev`, `develop`, `staging`, `production`, `release`, every
+name under `release/` at any depth (these built-in names in any case, so `Main`
+and `RELEASE/1.0` too), and every value of the repeatable local git config key
 `vat.cleanKeepBranch`, a `path.Match` glob on the full branch name
 (`git config --add vat.cleanKeepBranch 'spike/*'`). A malformed pattern blocks
-the repository's branch items.
+the repository's branch items. A protected branch that would otherwise be
+removable is listed as `retained`, reason protected, in the plan and in apply.
+
+When several inspected entries (the root, governed repositories, their linked
+worktrees) share one Git common directory, they are inspected once, and every
+entry's landing target and the workspace default are protected there. Landing
+is named by the target of the entry that owns the main worktree; when the
+entries' targets differ, work must be an ancestor of every one of them.
 
 Never removed: the main worktree and its current branch, an unpushed commit, an
 unmerged branch, a stash, a dirty tree, a locked or missing worktree (never

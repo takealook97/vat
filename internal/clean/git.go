@@ -16,8 +16,12 @@ import (
 )
 
 // alwaysKept are branch names no workspace deletes by inference: they are in
-// daily use even when strictly behind the target.
-var alwaysKept = []string{"main", "master", "dev", "develop", "staging", "production", "release", "release/*"}
+// daily use even when strictly behind the target. They are compared without
+// regard to case, since `Main` on a case-insensitive file system is `main`,
+// and keptPrefix protects every name below it at any depth.
+var alwaysKept = []string{"main", "master", "dev", "develop", "staging", "production", "release"}
+
+const keptPrefix = "release/"
 
 // keepBranchKey is the repeatable clone-local config key naming more branches
 // to keep. Git config, not the manifest: a v0.8 binary rejects unknown keys.
@@ -25,9 +29,14 @@ const keepBranchKey = "vat.cleanKeepBranch"
 
 // repo is one inspected repository.
 type repo struct {
-	name   string // "." for the root
-	dir    string
-	target string
+	name string // "." for the root
+	dir  string
+	// sharers are every inspected entry with this git common directory: the
+	// first one found, then those inspected once through it.
+	sharers []sharer
+	// targets are the distinct landing branches of the sharers, the one whose
+	// directory is the main worktree first. Set by judgeRepo.
+	targets []string
 	// governed are the root and every governed repository path; a worktree at
 	// one of them is never removed.
 	governed []string
@@ -37,6 +46,11 @@ type repo struct {
 	online  bool
 	offline string
 	live    map[string]string
+}
+
+// sharer is one participant whose working tree uses a repository.
+type sharer struct {
+	dir, branch string
 }
 
 // discover lists the root and each cloned governed repository, once per git
@@ -53,7 +67,7 @@ func discover(ctx context.Context, ws *workspace.Workspace) ([]*repo, []string) 
 	}
 	var coverage []string
 	repos := make([]*repo, 0, len(names))
-	seen := map[string]string{}
+	seen := map[string]*repo{}
 	for _, name := range names {
 		target, _ := ws.LandingTarget(name)
 		if !gitx.IsRepository(target.Dir) {
@@ -66,14 +80,19 @@ func discover(ctx context.Context, ws *workspace.Workspace) ([]*repo, []string) 
 			continue
 		}
 		if first, ok := seen[common]; ok {
-			coverage = append(coverage, fmt.Sprintf("%s: shares its git directory with %s, inspected once", name, first))
+			// Its branch stays protected and judged: inspecting the directory
+			// once must not drop what this participant ships from.
+			first.sharers = append(first.sharers, sharer{dir: target.Dir, branch: target.Branch})
+			coverage = append(coverage, fmt.Sprintf("%s: shares its git directory with %s, inspected once", name, first.name))
 			continue
 		}
-		seen[common] = name
-		repos = append(repos, &repo{
-			name: name, dir: target.Dir, target: target.Branch, governed: governed,
+		r := &repo{
+			name: name, dir: target.Dir, governed: governed,
+			sharers:          []sharer{{dir: target.Dir, branch: target.Branch}},
 			workspaceDefault: ws.Manifest.Workspace.DefaultBranch,
-		})
+		}
+		seen[common] = r
+		repos = append(repos, r)
 	}
 	return repos, coverage
 }
@@ -208,6 +227,7 @@ func judgeRepo(ctx context.Context, ws *workspace.Workspace, r *repo, opts Optio
 	for _, tree := range trees[1:] {
 		plan.linkedPaths = append(plan.linkedPaths, tree.Path)
 	}
+	r.targets = ownerFirst(r.sharers, trees[0].Path)
 	plan.judgeMainTree(ctx, ws, trees[0])
 
 	target, blocked := plan.landingRef(ctx, opts)
@@ -225,6 +245,27 @@ func judgeRepo(ctx context.Context, ws *workspace.Workspace, r *repo, opts Optio
 		plan.blockEverything(r.offline)
 	}
 	return plan
+}
+
+// ownerFirst returns the sharers' distinct branches, the one whose directory is
+// the main worktree first: that is the target landing is named by, and when
+// the sharers disagree work must have reached every one of them.
+func ownerFirst(sharers []sharer, mainTree string) []string {
+	ordered := make([]sharer, 0, len(sharers))
+	for _, s := range sharers {
+		if samePath(s.dir, mainTree) {
+			ordered = append([]sharer{s}, ordered...)
+		} else {
+			ordered = append(ordered, s)
+		}
+	}
+	targets := make([]string, 0, len(ordered))
+	for _, s := range ordered {
+		if !contains(targets, s.branch) {
+			targets = append(targets, s.branch)
+		}
+	}
+	return targets
 }
 
 // landingRef names what work must reach, or why nothing can be judged.
@@ -248,25 +289,43 @@ func (p *repoPlan) landingRef(ctx context.Context, opts Options) (landing, strin
 	if reason := grafted(ctx, p.repo.dir); reason != "" {
 		return landing{}, reason
 	}
-	name := remote + "/" + p.repo.target
-	if opts.Apply {
-		tip, ok := p.repo.live[p.repo.target]
+	if opts.Apply && !p.repo.online {
+		return landing{}, p.repo.offline
+	}
+	target := landing{revs: make([]string, 0, len(p.repo.targets))}
+	names := make([]string, 0, len(p.repo.targets))
+	for _, branch := range p.repo.targets {
+		rev, reason := p.landingRev(ctx, remote, branch, opts.Apply)
+		if reason != "" {
+			return landing{}, reason
+		}
+		target.revs = append(target.revs, rev)
+		names = append(names, remote+"/"+branch)
+	}
+	target.name = strings.Join(names, " and ")
+	return target, ""
+}
+
+// landingRev is the revision one target branch names: the live commit under
+// --apply, the cached tracking ref in a plan.
+func (p *repoPlan) landingRev(ctx context.Context, remote, branch string, apply bool) (string, string) {
+	name := remote + "/" + branch
+	if apply {
+		tip, ok := p.repo.live[branch]
 		switch {
-		case !p.repo.online:
-			return landing{}, p.repo.offline
 		case !ok:
-			return landing{}, name + " is not on the remote, so nothing here is judged landed"
+			return "", name + " is not on the remote, so nothing here is judged landed"
 		case !gitx.HasCommit(ctx, p.repo.dir, tip):
-			return landing{}, "the commit the remote reports for " + name +
+			return "", "the commit the remote reports for " + name +
 				" is not here after the fetch; the remote moved during the run or the fetch does not cover it"
 		}
-		return landing{revs: []string{tip}, name: name}, ""
+		return tip, ""
 	}
 	ref := "refs/remotes/" + name
 	if !gitx.HasRef(ctx, p.repo.dir, ref) {
-		return landing{}, "no " + name + " to judge landing against"
+		return "", "no " + name + " to judge landing against"
 	}
-	return landing{revs: []string{ref}, name: name}, ""
+	return ref, ""
 }
 
 // judgeMainTree reports the work in the main worktree; it is never removed.
@@ -429,7 +488,11 @@ func (p *repoPlan) judgeBranches(ctx context.Context, target landing, blocked st
 	local := map[string]bool{}
 	for _, b := range branches {
 		local[b.Name] = true
-		if occupied[b.Name] || kept(b.Name, keep) {
+		if occupied[b.Name] {
+			continue
+		}
+		if kept(b.Name, keep) {
+			p.reportProtected(ctx, b, target, blocked)
 			continue
 		}
 		switch {
@@ -443,6 +506,17 @@ func (p *repoPlan) judgeBranches(ctx context.Context, target landing, blocked st
 		p.judgeBranch(ctx, b, target, opts.Remote, remoteIdentity(fetchURL, pushURLs, urlErr))
 	}
 	p.countOrphanRemoteBranches(ctx, opts.Remote, local)
+}
+
+// reportProtected lists a protected branch that would otherwise be removable,
+// so a reader sees why a landed branch is still there.
+func (p *repoPlan) reportProtected(ctx context.Context, b gitx.Branch, target landing, blocked string) {
+	if blocked != "" {
+		return
+	}
+	if landed, err := target.landed(ctx, p.repo.dir, b.Tip); err == nil && landed {
+		p.add(KindBranch, b.Name, StateRetained, "it is protected")
+	}
 }
 
 // remoteIdentity returns why a remote's branches cannot be deleted, or "".
@@ -559,7 +633,7 @@ func (p *repoPlan) countOrphanRemoteBranches(ctx context.Context, remote string,
 // keepPatterns are every protected name: the target, the remote's default
 // branch, the workspace default, the fixed list, and vat.cleanKeepBranch.
 func (p *repoPlan) keepPatterns(ctx context.Context, remote string) ([]string, string) {
-	keep := append([]string{p.repo.target}, alwaysKept...)
+	keep := append([]string{}, p.repo.targets...)
 	if name, ok, err := gitx.RemoteDefaultBranch(ctx, p.repo.dir, remote); err == nil && ok {
 		keep = append(keep, name)
 	}
@@ -581,6 +655,10 @@ func (p *repoPlan) keepPatterns(ctx context.Context, remote string) ([]string, s
 }
 
 func kept(name string, patterns []string) bool {
+	lower := strings.ToLower(name)
+	if contains(alwaysKept, lower) || strings.HasPrefix(lower, keptPrefix) {
+		return true
+	}
 	for _, pattern := range patterns {
 		if ok, _ := path.Match(pattern, name); ok {
 			return true
