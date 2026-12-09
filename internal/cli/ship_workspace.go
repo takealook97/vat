@@ -7,7 +7,6 @@ import (
 
 	"github.com/takealook97/vat/internal/changeset"
 	"github.com/takealook97/vat/internal/gitx"
-	"github.com/takealook97/vat/internal/manifest"
 	"github.com/takealook97/vat/internal/ui"
 	"github.com/takealook97/vat/internal/workspace"
 )
@@ -55,7 +54,7 @@ func shipWorkspace(
 	// whose repositories all shipped while its own tree sat uncommitted has
 	// shipped a roster nobody else can read.
 	report.Repositories = append(report.Repositories,
-		judgeClosure(ctx, ws.Root, ".", ws.Manifest.Workspace.DefaultBranch, remote, offline))
+		judgeClosure(ctx, ws.Root, ".", landingBranch(ws, changeset.WorkspaceParticipant), remote, offline))
 
 	for _, repo := range ws.Manifest.Active() {
 		dir := ws.RepoPath(repo)
@@ -66,7 +65,7 @@ func shipWorkspace(
 			continue
 		}
 		report.Repositories = append(report.Repositories,
-			judgeClosure(ctx, dir, repo.Name, defaultBranchOf(ws.Manifest, repo), remote, offline))
+			judgeClosure(ctx, dir, repo.Name, landingBranch(ws, repo.Name), remote, offline))
 	}
 
 	for _, result := range report.Repositories {
@@ -208,11 +207,8 @@ func judgeClosure(
 	return result
 }
 
-// defaultBranchOf reports the branch a repository ships from, falling back to
-// the workspace's own default when it declares none.
-func defaultBranchOf(m manifest.Manifest, repo manifest.Repo) string {
-	if repo.DefaultBranch != "" {
-		return repo.DefaultBranch
-	}
-	return m.Workspace.DefaultBranch
+// landingBranch reports the branch a participant ships from.
+func landingBranch(ws *workspace.Workspace, name string) string {
+	target, _ := ws.LandingTarget(name)
+	return target.Branch
 }

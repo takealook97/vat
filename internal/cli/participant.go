@@ -27,21 +27,14 @@ type participantTarget struct {
 // each: three copies of this lookup is how three commands come to disagree
 // about which tree a record describes.
 func resolveParticipant(ws *workspace.Workspace, name string) (participantTarget, bool) {
-	dir, ok := ws.ParticipantDir(name)
+	target, ok := ws.LandingTarget(name)
 	if !ok {
 		return participantTarget{}, false
 	}
-	if name == changeset.WorkspaceParticipant {
-		return participantTarget{
-			Dir:    dir,
-			Branch: ws.Manifest.Workspace.DefaultBranch,
-			Checks: ws.Manifest.Workspace.Checks,
-		}, true
+	checks := ws.Manifest.Workspace.Checks
+	if name != changeset.WorkspaceParticipant {
+		repo, _ := ws.Manifest.Find(name)
+		checks = repo.Checks
 	}
-	repo, _ := ws.Manifest.Find(name)
-	return participantTarget{
-		Dir:    dir,
-		Branch: repo.Branch(ws.Manifest.Workspace.DefaultBranch),
-		Checks: repo.Checks,
-	}, true
+	return participantTarget{Dir: target.Dir, Branch: target.Branch, Checks: checks}, true
 }
