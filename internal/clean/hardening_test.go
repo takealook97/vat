@@ -248,3 +248,31 @@ func TestALockedWorktreeIsStillInspected(t *testing.T) {
 		t.Errorf("a locked finished worktree failed the run: %+v", report)
 	}
 }
+
+func TestARepositoryUnderAnIgnoredPathIsNeverDeleted(t *testing.T) {
+	f := newFixture(t)
+	tree := f.worktree("tree", "", "main")
+	nested := filepath.Join(tree, "cache.db", "deep", "subrepo")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(t, nested, "init", "--quiet")
+	commit(t, nested, "only-local.txt")
+	plain := f.worktree("plain", "", "main")
+	if err := os.WriteFile(filepath.Join(plain, "data.db"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	report := f.run(clean.Options{Apply: true, Data: true}, nil)
+
+	if got := item(report, clean.KindWorktree, "../tree"); got.State != clean.StateHeld ||
+		!strings.Contains(got.Reason, "another repository") {
+		t.Errorf("tree: %+v", got)
+	}
+	if _, err := os.Stat(filepath.Join(nested, ".git")); err != nil {
+		t.Errorf("the nested repository was deleted: %v", err)
+	}
+	if got := state(report, clean.KindWorktree, "../plain"); got != clean.StateRemoved {
+		t.Errorf("plain ignored content without a repository = %s", got)
+	}
+}

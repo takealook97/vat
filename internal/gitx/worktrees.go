@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -152,4 +153,40 @@ func HiddenIndexEntries(ctx context.Context, dir string) (int, error) {
 		}
 	}
 	return count, nil
+}
+
+// errFound stops a directory walk at the first match.
+var errFound = errors.New("found")
+
+// IgnoredRepository reports whether any ignored path in dir is, or holds at
+// any depth, a `.git` entry: another repository, whose objects may be the
+// only copy of its work. Symbolic links are not followed, and the walk stops
+// at the first one.
+func IgnoredRepository(ctx context.Context, dir string) (bool, error) {
+	out, err := runRaw(ctx, dir, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
+	if err != nil {
+		return false, err
+	}
+	for _, entry := range strings.Split(string(out), "\x00") {
+		if entry == "" {
+			continue
+		}
+		root := filepath.Join(dir, filepath.FromSlash(strings.TrimSuffix(entry, "/")))
+		err := filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.Name() == ".git" {
+				return errFound
+			}
+			return nil
+		})
+		switch {
+		case errors.Is(err, errFound):
+			return true, nil
+		case err != nil:
+			return false, err
+		}
+	}
+	return false, nil
 }

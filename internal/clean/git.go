@@ -354,6 +354,12 @@ func (p *repoPlan) judgeLinkedTree(
 		p.add(KindWorktree, name, StateBlocked, "could not count ignored files: "+gitx.Redact(err.Error()))
 		return false
 	}
+	if ignored > 0 {
+		if reason := nestedRepository(ctx, tree.Path); reason != "" {
+			p.add(KindWorktree, name, StateHeld, reason)
+			return false
+		}
+	}
 	if ignored > 0 && !opts.Data {
 		p.add(KindWorktree, name, StateHeld, fmt.Sprintf("landed, but holds %d ignored files; --data removes them", ignored))
 		return false
@@ -365,6 +371,20 @@ func (p *repoPlan) judgeLinkedTree(
 	item := p.add(KindWorktree, name, StateRemovable, reason)
 	p.worktrees = append(p.worktrees, worktreeAction{item: item, path: tree.Path, head: tree.Head})
 	return true
+}
+
+// nestedRepository returns why a tree's ignored content must not be deleted,
+// or "". --data consents to losing ignored files, not another repository whose
+// objects may be the only copy of its commits.
+func nestedRepository(ctx context.Context, dir string) string {
+	found, err := gitx.IgnoredRepository(ctx, dir)
+	switch {
+	case err != nil:
+		return "could not inspect its ignored paths, so they are kept"
+	case found:
+		return "an ignored path holds another repository; clean never deletes one"
+	}
+	return ""
 }
 
 // hiddenFromStatus returns why the index keeps status from seeing every
@@ -613,6 +633,10 @@ func (p *repoPlan) removeWorktree(ctx context.Context, action worktreeAction, op
 	// recheck is the only thing standing between them and removal.
 	if n, err := gitx.IgnoredFiles(ctx, action.path); err != nil || (n > 0 && !opts.Data) {
 		return withState(item, StateBlocked, "it changed after it was judged")
+	} else if n > 0 {
+		if reason := nestedRepository(ctx, action.path); reason != "" {
+			return withState(item, StateHeld, reason)
+		}
 	}
 	// A clean tree can still have moved to a commit that never landed, and git
 	// removes a clean detached tree without a word. Read last, so the window
