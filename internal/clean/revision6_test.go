@@ -163,7 +163,8 @@ func TestAVolumeThatChangedSinceItWasInspectedIsNotRemoved(t *testing.T) {
 			d := newFakeDocker(f.root)
 			d.resources = append(d.resources, dockerx.Resource{Kind: "volume", ID: "spare", Name: "spare", Project: "app"})
 			later := append([]dockerx.Resource{}, d.resources[:len(d.resources)-1]...)
-			d.later = append(later, dockerx.Resource{Kind: "volume", ID: "spare", Name: "spare", Project: tc.project})
+			later = append(later, dockerx.Resource{Kind: "volume", ID: "spare", Name: "spare", Project: tc.project})
+			d.later = later
 
 			report := f.run(clean.Options{Apply: true, Data: true}, d)
 
