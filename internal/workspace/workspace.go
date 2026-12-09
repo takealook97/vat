@@ -205,9 +205,9 @@ func (w *Workspace) SaveManifest(next manifest.Manifest) error {
 // SaveRequires rewrites only the requires.vat scalar of the manifest on disk.
 //
 // SaveManifest re-encodes the whole file, which a reviewer would see as every
-// comment and quote in it changing. This keeps every other byte, and holds the
-// same lock and the same comparison with what was read, so a manifest edited
-// since this command opened it is refused rather than overwritten.
+// comment and quote in it changing. This keeps every other byte, and holds the same lock and the same comparison with what
+// was read, so a manifest edited since this command opened it is refused
+// rather than overwritten.
 func (w *Workspace) SaveRequires(next manifest.Requires) error {
 	release, err := lockManifest(w.Root)
 	if err != nil {
@@ -215,26 +215,42 @@ func (w *Workspace) SaveRequires(next manifest.Requires) error {
 	}
 	defer release()
 
-	current, _, err := fsx.ReadFileIfExists(w.ManifestPath())
-	if err != nil {
+	body, mode, changed, err := w.requiresRewrite(next)
+	if err != nil || !changed {
 		return err
 	}
-	if w.read == nil || !bytes.Equal(current, w.read) {
-		return fmt.Errorf(
-			"%s changed since this command read it; nothing was written. Re-run it", manifest.FileName)
-	}
-	body, err := manifest.RewriteRequires(current, w.Manifest.Requires, next)
-	if err != nil {
-		return err
-	}
-	if bytes.Equal(body, current) {
-		return nil
-	}
-	if err := fsx.WriteFileAtomic(w.ManifestPath(), body, fsx.DefaultFileMode); err != nil {
+	if err := fsx.WriteFileAtomic(w.ManifestPath(), body, mode); err != nil {
 		return err
 	}
 	w.Manifest, w.read = manifest.WithRequires(w.Manifest, next), body
 	return nil
+}
+
+// ProveRequires answers whether SaveRequires could write next, writing
+// nothing. A command that must write nothing unless the widening lands asks
+// this before its first write, so a form the splice refuses is found before
+// any other file changes, not after.
+func (w *Workspace) ProveRequires(next manifest.Requires) error {
+	_, _, _, err := w.requiresRewrite(next)
+	return err
+}
+
+// requiresRewrite computes the bytes SaveRequires would write from what is on
+// disk now, and the permission bits to write them with.
+func (w *Workspace) requiresRewrite(next manifest.Requires) ([]byte, os.FileMode, bool, error) {
+	current, err := os.ReadFile(w.ManifestPath())
+	if err != nil {
+		return nil, 0, false, err
+	}
+	if w.read == nil || !bytes.Equal(current, w.read) {
+		return nil, 0, false, fmt.Errorf(
+			"%s changed since this command read it; nothing was written. Re-run it", manifest.FileName)
+	}
+	body, err := manifest.RewriteRequires(current, w.Manifest.Requires, next)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	return body, fsx.DefaultFileMode, !bytes.Equal(body, current), nil
 }
 
 // Select resolves a selector against the manifest.

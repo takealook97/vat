@@ -21,6 +21,7 @@ import (
 
 	"github.com/takealook97/vat/internal/brain"
 	"github.com/takealook97/vat/internal/lint"
+	"github.com/takealook97/vat/internal/manifest"
 	"github.com/takealook97/vat/internal/workspace"
 )
 
@@ -95,7 +96,10 @@ func Apply(ctx context.Context, in Input, opts Options) (Result, error) {
 }
 
 func run(ctx context.Context, in Input, opts Options, apply bool) (Result, error) {
-	steps := Steps(opts)
+	return runSteps(ctx, in, opts, Steps(opts), apply)
+}
+
+func runSteps(ctx context.Context, in Input, opts Options, steps []Step, apply bool) (Result, error) {
 	result := Result{Steps: make([]StepResult, 0, len(steps)), Findings: []RuleCount{}}
 	// Decided before any step writes: a binary the workspace has not admitted
 	// and that may not adopt it writes nothing at all.
@@ -110,9 +114,10 @@ func run(ctx context.Context, in Input, opts Options, apply bool) (Result, error
 		return result, errors.Join(ErrRequiresBlocked, errors.New(reason))
 	}
 
+	tooNew := errors.Is(manifest.CheckToolVersion(in.Workspace.Manifest, in.Version), manifest.ErrToolTooNew)
 	brainBlocked, brainReason := brainUnreadable(in.Workspace)
 	brainPending := false
-	for _, step := range steps {
+	for index, step := range steps {
 		outcome := emptyResult(step.Name())
 		if brainBlocked && isBrainStep(step.Name()) {
 			if step.Name() == brainExpiryStepName {
@@ -146,6 +151,12 @@ func run(ctx context.Context, in Input, opts Options, apply bool) (Result, error
 			}
 		}
 		result.Steps = append(result.Steps, outcome)
+		// The preflight proved the widening, but the write can still fail
+		// (a lock, an edit since, the disk). A binary the workspace has not
+		// admitted then writes nothing more.
+		if apply && tooNew && step.Name() == requiresStepName && err != nil {
+			return skipRest(result, steps[index+1:]), errors.Join(ErrRequiresBlocked, err)
+		}
 	}
 
 	findings, err := countFindings(ctx, in)
@@ -154,6 +165,17 @@ func run(ctx context.Context, in Input, opts Options, apply bool) (Result, error
 	}
 	result.Findings = findings
 	return result, nil
+}
+
+// skipRest records every step after a stop as skipped, so the report still
+// names each step and says why it did not run.
+func skipRest(result Result, rest []Step) Result {
+	for _, step := range rest {
+		outcome := emptyResult(step.Name())
+		outcome.Skipped = append(outcome.Skipped, "not run: requires.vat was not widened, so this vat may not write")
+		result.Steps = append(result.Steps, outcome)
+	}
+	return result
 }
 
 func emptyResult(name string) StepResult {

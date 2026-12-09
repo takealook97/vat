@@ -73,8 +73,15 @@ func requiresBlocked(in Input, opts Options) (string, bool) {
 		return "requires.vat " + quoted(m.Requires.Vat) + " does not admit vat " + in.Version +
 			" and --keep-requires leaves it as it is; nothing was written", true
 	}
-	if _, err := manifest.WidenToRunning(m.Requires, in.Version); err != nil {
+	next, err := manifest.WidenToRunning(m.Requires, in.Version)
+	if err != nil {
 		return err.Error() + "; nothing was written. Edit requires.vat by hand, or install a vat it admits", true
+	}
+	// The widening is proved against the text on disk too: a form the splice
+	// refuses would otherwise fail only after other steps had written.
+	if err := in.Workspace.ProveRequires(next); err != nil {
+		return "requires.vat cannot be rewritten: " + err.Error() + "; nothing was written. Set it by hand to " +
+			quoted(next.Vat) + ", or install a vat it admits", true
 	}
 	return "", false
 }
