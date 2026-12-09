@@ -403,9 +403,10 @@ unset and the directory, with its symbolic links resolved, lies inside the Git
 common directory; a hooks directory linked to a tracked or shared one is
 treated like any other. It writes the hook only when none is there; a hook
 byte-identical to one vat wrote is left as it is, and any other hook is never
-touched: the block to add by hand is printed instead. A `post-merge` that is a
-symbolic link, even a dangling one, is never vat's: vat neither replaces it
-nor writes through it. When `core.hooksPath` points anywhere else, or the hooks
+touched: the block to add by hand is printed instead. A `post-merge` that is not
+a regular file (a symbolic link, even a dangling one, a named pipe, a device or
+a directory) is never vat's and is never opened: vat neither replaces it nor
+writes through it, and prints the block. When `core.hooksPath` points anywhere else, or the hooks
 directory is not the clone's own, vat writes nothing there and prints the
 block, or says the hook there already holds it. A tracked hook runs in every
 clone, so adding it is the team's commit.
@@ -436,7 +437,8 @@ OK    . post-merge              written to this clone's private hooks directory
 
 `check` writes nothing. In a clone that never opted in it prints one `INFO`
 line and exits `0`. Otherwise it reports the opt-in, whether the `post-merge`
-hook git will run is present, executable, and holds the block, and each
+hook git will run is present, executable, and holds the block (a `post-merge`
+that is not a regular file is reported, not read), and each
 repository whose `core.hooksPath` no longer matches what vat set, with a `WARN`
 for each missing piece. A value vat set in the local config that another scope,
 such as a worktree's own config, overrides is a `WARN` too: git runs the hooks
@@ -451,8 +453,8 @@ WARN  . post-merge              missing from .git/hooks; run vat hooks install
 `remove` unsets `vat.hooks`, deletes the hook only when it is a regular file
 in the clone's own hooks directory, byte-identical to one vat wrote, and unsets `core.hooksPath` and
 `vat.hooksPathSetBy` only where the marker is set and the value is still
-`.githooks`. An edited hook or value, or a `post-merge` that is a symbolic
-link, is reported with `WARN` and left.
+`.githooks`. An edited hook or value, or a `post-merge` that is not a regular
+file, is reported with `WARN` and left.
 
 Under `--json` each subcommand prints one object: `opted_in`, `items` (each
 with `repository`, `subject`, `level` of `ok`, `info` or `warn`, and `detail`),

@@ -206,18 +206,37 @@ func within(parent, child string) bool {
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// lstatHook reports whether path exists and whether it is a symbolic link,
-// without following it. A link, dangling or not, is never vat's hook: writing
-// or deleting through it would reach a file vat did not create.
-func lstatHook(path string) (exists, link bool, err error) {
+// hookFile is what is at the post-merge path, judged without following links.
+// Only a regular file has content: a link, a named pipe, a device or a
+// directory is never opened, because opening a pipe blocks until something
+// writes to it and a link leads to a file vat did not create.
+type hookFile struct {
+	exists  bool
+	link    bool
+	regular bool
+	mode    fs.FileMode
+	content []byte
+}
+
+func readHook(path string) (hookFile, error) {
 	info, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return false, false, nil
+		return hookFile{}, nil
 	}
 	if err != nil {
-		return false, false, err
+		return hookFile{}, err
 	}
-	return true, info.Mode()&fs.ModeSymlink != 0, nil
+	hook := hookFile{
+		exists:  true,
+		link:    info.Mode()&fs.ModeSymlink != 0,
+		regular: info.Mode().IsRegular(),
+		mode:    info.Mode(),
+	}
+	if !hook.regular {
+		return hook, nil
+	}
+	hook.content, err = os.ReadFile(path)
+	return hook, err
 }
 
 // Install opts the clone in and installs what it may. Every repository's
@@ -244,13 +263,13 @@ func installPostMerge(ctx context.Context, report *Report, root string) {
 		return
 	}
 	path := filepath.Join(location.dir, HookName)
-	content, exists, err := fsx.ReadFileIfExists(path)
+	hook, err := readHook(path)
 	if err != nil {
 		report.add(".", HookName, LevelWarn, err.Error())
 		return
 	}
 	if !location.private {
-		if exists && holdsSnippet(content) {
+		if hook.regular && holdsSnippet(hook.content) {
 			report.add(".", HookName, LevelOK, "core.hooksPath is set and its post-merge already holds the vat block")
 			return
 		}
@@ -259,23 +278,22 @@ func installPostMerge(ctx context.Context, report *Report, root string) {
 			"core.hooksPath points at "+location.dir+"; vat writes nothing there. Add the block below to its post-merge")
 		return
 	}
-	present, link, err := lstatHook(path)
-	if err != nil {
-		report.add(".", HookName, LevelWarn, err.Error())
-		return
-	}
 	switch {
-	case link:
+	case hook.link:
 		report.Snippet = Snippet
 		report.add(".", HookName, LevelInfo,
 			"post-merge is a symbolic link, so vat neither replaces it nor writes through it. Add the block below to the hook it names")
-	case !present:
+	case hook.exists && !hook.regular:
+		report.Snippet = Snippet
+		report.add(".", HookName, LevelInfo,
+			"post-merge is not a regular file, so vat neither opens nor replaces it. Add the block below to the hook git runs")
+	case !hook.exists:
 		if err := writeHook(path); err != nil {
 			report.add(".", HookName, LevelWarn, err.Error())
 			return
 		}
 		report.add(".", HookName, LevelOK, "written to this clone's private hooks directory")
-	case isVatBody(content):
+	case isVatBody(hook.content):
 		report.add(".", HookName, LevelOK, "already installed")
 	default:
 		report.Snippet = Snippet
@@ -356,8 +374,12 @@ func checkPostMerge(ctx context.Context, report *Report, root string) {
 		return
 	}
 	path := filepath.Join(location.dir, HookName)
-	info, err := os.Stat(path)
-	if errors.Is(err, fs.ErrNotExist) {
+	hook, err := readHook(path)
+	if err != nil {
+		report.add(".", HookName, LevelWarn, err.Error())
+		return
+	}
+	if !hook.exists {
 		displayDir := location.dir
 		if location.private {
 			// Keep the path Git reports in the warning when the checkout was
@@ -369,21 +391,16 @@ func checkPostMerge(ctx context.Context, report *Report, root string) {
 		report.add(".", HookName, LevelWarn, "missing from "+displayDir+"; run vat hooks install")
 		return
 	}
-	if err != nil {
-		report.add(".", HookName, LevelWarn, err.Error())
+	if !hook.regular {
+		report.add(".", HookName, LevelWarn, "present but not a regular file, so vat does not read it")
 		return
 	}
 	// Windows has no executable bit; Git for Windows runs a hook by name.
-	if runtime.GOOS != "windows" && info.Mode().Perm()&0o111 == 0 {
+	if runtime.GOOS != "windows" && hook.mode.Perm()&0o111 == 0 {
 		report.add(".", HookName, LevelWarn, "present but not executable, so git skips it")
 		return
 	}
-	content, err := os.ReadFile(path)
-	if err != nil {
-		report.add(".", HookName, LevelWarn, err.Error())
-		return
-	}
-	if !holdsSnippet(content) {
+	if !holdsSnippet(hook.content) {
 		report.add(".", HookName, LevelWarn, "present but does not hold the vat block")
 		return
 	}
@@ -452,23 +469,17 @@ func removePostMerge(ctx context.Context, report *Report, root string) {
 		return
 	}
 	path := filepath.Join(location.dir, HookName)
-	present, link, err := lstatHook(path)
-	if err != nil {
-		report.add(".", HookName, LevelWarn, err.Error())
-		return
-	}
-	var content []byte
-	if present && !link {
-		content, err = os.ReadFile(path)
-	}
+	hook, err := readHook(path)
 	switch {
 	case err != nil:
 		report.add(".", HookName, LevelWarn, err.Error())
-	case !present:
+	case !hook.exists:
 		report.add(".", HookName, LevelOK, "no private post-merge hook to remove")
-	case link:
+	case hook.link:
 		report.add(".", HookName, LevelWarn, "post-merge is a symbolic link vat did not make, so it is left")
-	case !isVatBody(content):
+	case !hook.regular:
+		report.add(".", HookName, LevelWarn, "post-merge is not a regular file vat made, so it is left")
+	case !isVatBody(hook.content):
 		report.add(".", HookName, LevelWarn, "edited since vat wrote it, so it is left; remove the vat block by hand")
 	default:
 		if err := os.Remove(path); err != nil {
