@@ -72,27 +72,57 @@ func Run(ctx context.Context, dir string, args ...string) (string, error) {
 
 // commandEnv is the environment of every git command vat runs.
 func commandEnv(ctx context.Context) []string {
-	env := append(ChildEnv(os.Environ()),
+	env := ChildEnv(os.Environ())
+	if ctx.Value(landingProof{}) != nil {
+		env = withoutVariables(env, landingProofVariables)
+		env = append(env, "GIT_NO_REPLACE_OBJECTS=1")
+	}
+	return append(env,
 		"GIT_TERMINAL_PROMPT=0",
 		"GIT_OPTIONAL_LOCKS=0",
 	)
-	if ctx.Value(noReplaceObjects{}) != nil {
-		env = append(env, "GIT_NO_REPLACE_OBJECTS=1")
-	}
-	return env
 }
 
-type noReplaceObjects struct{}
+type landingProof struct{}
 
-// WithoutReplaceObjects returns a context under which every git command
-// ignores refs/replace, so history is read as the objects record it.
+// ForLandingProof returns a context under which every git command reads
+// history as the repository's own objects record it: no replacement objects,
+// and none of the variables git names as repository-local
+// (`git rev-parse --local-env-vars`) that ChildEnv leaves in place.
 //
-// A local replacement can graft unpublished work under a published commit,
-// and a command that deletes what it judged landed must not be shown that
-// graph. It is opt-in because other commands have always read history the way
-// the user's git shows it.
-func WithoutReplaceObjects(ctx context.Context) context.Context {
-	return context.WithValue(ctx, noReplaceObjects{}, true)
+// A local replacement, an alternate grafts file or an inherited shallow file
+// can graft unpublished work under a published commit, and a command that
+// deletes what it judged landed must not be shown that graph. It is opt-in
+// because other commands have always read history the way the user's git
+// shows it.
+func ForLandingProof(ctx context.Context) context.Context {
+	return context.WithValue(ctx, landingProof{}, true)
+}
+
+// landingProofVariables are the repository-local variables ChildEnv keeps.
+// The configuration variables are among them because configuration passed
+// through the environment applies to every command and is invisible in the
+// repository the judgement is about.
+var landingProofVariables = map[string]bool{
+	"GIT_CONFIG":             true,
+	"GIT_CONFIG_PARAMETERS":  true,
+	"GIT_CONFIG_COUNT":       true,
+	"GIT_IMPLICIT_WORK_TREE": true,
+	"GIT_GRAFT_FILE":         true,
+	"GIT_NO_REPLACE_OBJECTS": true,
+	"GIT_REPLACE_REF_BASE":   true,
+	"GIT_SHALLOW_FILE":       true,
+}
+
+func withoutVariables(environ []string, names map[string]bool) []string {
+	out := make([]string, 0, len(environ))
+	for _, kv := range environ {
+		name, _, _ := strings.Cut(kv, "=")
+		if !names[name] {
+			out = append(out, kv)
+		}
+	}
+	return out
 }
 
 // repositoryLocalVariables are the variables git exports to name one

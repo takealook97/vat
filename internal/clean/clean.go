@@ -82,10 +82,11 @@ func (r Report) Clean() bool {
 
 // Run judges the workspace and, with Apply, removes what it proved finished.
 //
-// Every git command it runs ignores replacement objects: a local replacement
-// can make unpublished work look like an ancestor of a published commit.
+// Every git command it runs reads history as the objects record it, with no
+// replacement objects and no inherited grafts or shallow file: each of them can
+// make unpublished work look like an ancestor of a published commit.
 func Run(ctx context.Context, ws *workspace.Workspace, docker dockerx.Client, opts Options) (Report, error) {
-	ctx = gitx.WithoutReplaceObjects(ctx)
+	ctx = gitx.ForLandingProof(ctx)
 	if opts.Remote == "" {
 		opts.Remote = "origin"
 	}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -61,7 +63,7 @@ func TestRunMarksChildCommandsAsVat(t *testing.T) {
 
 // Only a caller that asks for it stops git from following replacement
 // objects; every other command keeps the environment it always had.
-func TestWithoutReplaceObjectsIsOptInPerContext(t *testing.T) {
+func TestForLandingProofIsOptInPerContext(t *testing.T) {
 	// Arrange
 	dir := newRepo(t)
 	base := strings.TrimSpace(run(t, dir, "rev-parse", "HEAD"))
@@ -78,13 +80,96 @@ func TestWithoutReplaceObjectsIsOptInPerContext(t *testing.T) {
 
 	// Act
 	plain, plainErr := gitx.IsAncestor(ctx, dir, side, base)
-	strict, strictErr := gitx.IsAncestor(gitx.WithoutReplaceObjects(ctx), dir, side, base)
+	strict, strictErr := gitx.IsAncestor(gitx.ForLandingProof(ctx), dir, side, base)
 
 	// Assert
 	if plainErr != nil || !plain {
 		t.Errorf("a plain context no longer follows replacements: %v %v", plain, plainErr)
 	}
 	if strictErr != nil || strict {
-		t.Errorf("WithoutReplaceObjects followed a replacement: %v %v", strict, strictErr)
+		t.Errorf("ForLandingProof followed a replacement: %v %v", strict, strictErr)
+	}
+}
+
+// An alternate grafts file rewrites ancestry for whoever inherits the
+// variable. The landing proof strips it; every other caller keeps it, as it
+// always did.
+func TestForLandingProofStripsTheRepositoryLocalVariablesOthersKeep(t *testing.T) {
+	// Arrange
+	dir := newRepo(t)
+	base := strings.TrimSpace(run(t, dir, "rev-parse", "HEAD"))
+	run(t, dir, "checkout", "--quiet", "-b", "side")
+	if err := os.WriteFile(filepath.Join(dir, "side.md"), []byte("side\n"), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	run(t, dir, "add", "-A")
+	run(t, dir, "commit", "--quiet", "-m", "side")
+	side := strings.TrimSpace(run(t, dir, "rev-parse", "HEAD"))
+	grafts := filepath.Join(t.TempDir(), "grafts")
+	if err := os.WriteFile(grafts, []byte(base+" "+side+"\n"), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	t.Setenv("GIT_GRAFT_FILE", grafts)
+	ctx := context.Background()
+
+	// Act
+	plain, plainErr := gitx.IsAncestor(ctx, dir, side, base)
+	strict, strictErr := gitx.IsAncestor(gitx.ForLandingProof(ctx), dir, side, base)
+
+	// Assert
+	if plainErr != nil || !plain {
+		t.Errorf("a plain context no longer passes GIT_GRAFT_FILE through: %v %v", plain, plainErr)
+	}
+	if strictErr != nil || strict {
+		t.Errorf("ForLandingProof followed an inherited grafts file: %v %v", strict, strictErr)
+	}
+}
+
+// Each variable git names as repository-local reaches a plain caller exactly
+// as before, and none of them reaches a landing-proof command.
+func TestForLandingProofCoversEveryLocalVariableGitNames(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in git is a shell script")
+	}
+	// Arrange
+	bin := t.TempDir()
+	script := "#!/bin/sh\nexec /usr/bin/env\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	t.Setenv("PATH", bin)
+	kept := []string{"GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_IMPLICIT_WORK_TREE",
+		"GIT_GRAFT_FILE", "GIT_REPLACE_REF_BASE", "GIT_SHALLOW_FILE"}
+	for _, name := range kept {
+		t.Setenv(name, "inherited")
+	}
+	t.Setenv("GIT_NO_REPLACE_OBJECTS", "inherited")
+	ctx := context.Background()
+
+	// Act
+	plain, plainErr := gitx.Run(ctx, t.TempDir())
+	strict, strictErr := gitx.Run(gitx.ForLandingProof(ctx), t.TempDir())
+
+	// Assert
+	if plainErr != nil || strictErr != nil {
+		t.Fatalf("Run: %v %v", plainErr, strictErr)
+	}
+	plainEnv := strings.Split(plain, "\n")
+	strictEnv := strings.Split(strict, "\n")
+	for _, name := range append(kept, "GIT_NO_REPLACE_OBJECTS") {
+		if !slices.Contains(plainEnv, name+"=inherited") {
+			t.Errorf("a plain caller lost %s", name)
+		}
+		if slices.Contains(strictEnv, name+"=inherited") {
+			t.Errorf("a landing-proof command inherited %s", name)
+		}
+	}
+	for _, want := range []string{"GIT_NO_REPLACE_OBJECTS=1"} {
+		if !slices.Contains(strictEnv, want) {
+			t.Errorf("a landing-proof command lacks %s", want)
+		}
+		if slices.Contains(plainEnv, want) {
+			t.Errorf("a plain caller gained %s", want)
+		}
 	}
 }
