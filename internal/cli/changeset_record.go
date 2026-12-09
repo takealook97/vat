@@ -15,12 +15,27 @@ func changesetRecordCommand() *Command {
 	return &Command{
 		Name:    "record",
 		Summary: "Link the knowledge a changeset produced, or explain why it produced none",
-		Usage:   `vat changeset record <id> (--knowledge <ids> | --no-record "<reason>")`,
+		Usage:   `vat changeset record <id> (--knowledge <ids> | --no-record "<reason>") | --closed-before <YYYY-MM-DD> --no-record "<reason>" [--apply]`,
+		Long: `Link the knowledge a changeset produced, or say why it produced none.
+
+--closed-before settles every closed changeset whose closed_at is strictly
+before the date and that has neither knowledge nor a no-record reason, giving
+each the one reason supplied. Without --apply it lists them and writes nothing.
+One reason for many records is the person's own statement about each of them,
+which is why this is never run by repair or a hook.`,
 		Run: func(ctx context.Context, env *Env, args []string) error {
 			set := newFlagSet("changeset record")
 			knowledge := changesetKnowledgeFlags(set)
+			closedBefore := set.String("closed-before", "", "settle every closed changeset closed strictly before this date (YYYY-MM-DD)")
+			apply := set.Bool("apply", false, "with --closed-before, write; without it the command only lists")
 			if err := parseFlags(set, args); err != nil {
 				return err
+			}
+			if isFlagSet(set, "closed-before") {
+				return runChangesetRecordBulk(env, set, knowledge, *closedBefore, *apply)
+			}
+			if *apply {
+				return usageErrorf("--apply is used only with --closed-before")
 			}
 			if set.NArg() != 1 {
 				return usageErrorf("expected exactly one changeset identifier")

@@ -1,0 +1,31 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/takealook97/vat/main/schemas/vat-changeset-v1.schema.json
+# vat changeset — the revision bundle, the evidence, and the way back.
+# Written by `vat changeset`. Safe to edit by hand; `vat lint` checks it.
+id: CS-0007
+objective: 'Move cancellation: to v2'
+status: closed
+opened_at: "2026-01-02"
+closed_at: "2026-02-03"
+non_goals:
+    - refunds
+integration_acceptance: cancel then refund passes
+repositories:
+    - name: .
+      rollback_point: 0123456789abcdef0123456789abcdef01234567
+      revision: 89abcdef0123456789abcdef0123456789abcdef
+      checks:
+        - command: make test
+          status: pass
+          ran_at: "2026-02-01T10:00:00Z"
+      landed_on: origin/main
+    - name: payments
+      rollback_point: fedcba9876543210fedcba9876543210fedcba98
+      rollback_lost: history rewritten
+      notes: |-
+        multi
+        line
+      unverifiable: no checks
+decisions:
+    - D-0001
+knowledge:
+    - D-0002

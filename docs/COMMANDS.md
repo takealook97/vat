@@ -1155,6 +1155,7 @@ vat changeset list      [--open]
 vat changeset close     <id> --acceptance "..." [--approved-by <name>] [--force]
                                       [--knowledge <ids> | --no-record "<reason>"]
 vat changeset record    <id> (--knowledge <ids> | --no-record "<reason>")
+vat changeset record    --closed-before <YYYY-MM-DD> --no-record "<reason>" [--apply]
 vat changeset abandon   <id> [--reason <text>]
 vat changeset undo-plan <id>
 ```
@@ -1229,6 +1230,23 @@ is refused as a usage error naming the existing identifiers once knowledge
 exists. The flags are mutually exclusive, and an explicitly empty
 list or reason is a usage error. Refusals leave the changeset unchanged.
 Knowledge recording preserves the objective, acceptance, and completion evidence.
+
+`record --closed-before <date> --no-record "<reason>"` settles many records at
+once: every changeset with status `closed`, a `closed_at` strictly before the
+date (the day itself is excluded), and neither `knowledge` nor
+`no_record_reason`. One reason for many records is the person's own statement
+about each of them, so repair and hooks never run it. Without `--apply` it lists
+each candidate and writes nothing; with `--apply` it writes the reason. Every
+record it considered is reported as settled, skipped with why, or conflicted. A
+record without a reason that is open, rolled back, or abandoned, or whose
+`closed_at` is not a `YYYY-MM-DD` date, is skipped. So is a record that does not
+load, and a record whose bytes differ from what vat would write for it — a hand
+comment, hand formatting, or reordered keys — because a whole-record save would
+rewrite more than the one field; use the single-id form for it. A record that
+changed between the read and the write is conflicted, keeps the edit, and makes
+the command exit 1. An identifier, `--knowledge`, a blank reason, or a date that
+is not a real calendar day is a usage error. `--json` prints `applied` and the
+`written`, `skipped`, and `conflicted` lists.
 
 `changeset/closed-unrecorded` warns when a closed record has neither knowledge links nor a
 reason. Authorising `decisions` alone do not satisfy it. The remedy is `vat changeset record <id> --knowledge <ids>` or

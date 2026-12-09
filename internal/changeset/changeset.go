@@ -252,6 +252,10 @@ func Load(root, id string) (Changeset, error) {
 	if err != nil {
 		return Changeset{}, fmt.Errorf("read changeset %s: %w", id, err)
 	}
+	return decode(id, data)
+}
+
+func decode(id string, data []byte) (Changeset, error) {
 	var parsed Changeset
 	decoder := yaml.NewDecoder(strings.NewReader(string(data)))
 	decoder.KnownFields(true)
@@ -333,18 +337,34 @@ func Save(root string, set Changeset) error {
 	if !ValidID(set.ID) {
 		return fmt.Errorf("%w: %s is not of the form CS-0001", ErrInvalidID, set.ID)
 	}
+	encoded, err := Encode(set)
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(root, Path(set.ID))
+	return fsx.WriteFileAtomic(path, encoded, fsx.DefaultFileMode)
+}
+
+// header opens every record vat writes.
+//
+// A modeline first, so the record carries the means of validating itself to
+// any tool that reads YAML — the format is published for readers that are not
+// vat, and a reader that is not a person needs more than prose.
+const header = "# yaml-language-server: $schema=" + SchemaURL + "\n" +
+	"# vat changeset — the revision bundle, the evidence, and the way back.\n" +
+	"# Written by `vat changeset`. Safe to edit by hand; `vat lint` checks it.\n"
+
+// Encode returns the exact bytes Save writes for a changeset.
+//
+// It is exported so a command that rewrites many records can ask, before it
+// writes, whether a save would change anything beyond the field it means to
+// set. The guard and the writer share this one function so they cannot drift.
+func Encode(set Changeset) ([]byte, error) {
 	encoded, err := yaml.Marshal(set)
 	if err != nil {
-		return fmt.Errorf("encode %s: %w", set.ID, err)
+		return nil, fmt.Errorf("encode %s: %w", set.ID, err)
 	}
-	// A modeline first, so the record carries the means of validating itself to
-	// any tool that reads YAML — the format is published for readers that are
-	// not vat, and a reader that is not a person needs more than prose.
-	header := "# yaml-language-server: $schema=" + SchemaURL + "\n" +
-		"# vat changeset — the revision bundle, the evidence, and the way back.\n" +
-		"# Written by `vat changeset`. Safe to edit by hand; `vat lint` checks it.\n"
-	path := filepath.Join(root, Path(set.ID))
-	return fsx.WriteFileAtomic(path, append([]byte(header), encoded...), fsx.DefaultFileMode)
+	return append([]byte(header), encoded...), nil
 }
 
 // New builds an empty changeset.
