@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -110,5 +111,72 @@ func TestObjectLookupDoesNotFetchLazily(t *testing.T) {
 	_, _ = gitObjectLookup(context.Background(), h.path("lazy"), blob)
 	if after := listTree(t, objects); strings.Join(before, "\n") != strings.Join(after, "\n") {
 		t.Fatalf("the lookup fetched:\nbefore %v\nafter %v", before, after)
+	}
+}
+
+func TestRollbackLostReportsEveryRecordWhenOneVanishesMidRun(t *testing.T) {
+	h := threeClosed(t)
+	onGuardedSave(t, func(id string) {
+		if id == "CS-0002" {
+			if err := os.Remove(h.path(changeset.Path(id))); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	var report bulkReport
+	code := h.runJSONFailing(&report, "changeset", "rollback-lost", "--reason", "x", "--apply")
+	if code == ExitOK {
+		t.Fatal("exit 0 with a conflicted record")
+	}
+	if ids(report.Written) != "CS-0001,CS-0003" || ids(report.Conflicted) != "CS-0002" {
+		t.Fatalf("report = %+v", report)
+	}
+}
+
+func TestRollbackLostReportsARecordThatCannotBeWrittenAndCarriesOn(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory that refuses writes")
+	}
+	h := threeClosed(t)
+	dir := filepath.Dir(h.path(changeset.Path("CS-0001")))
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	onGuardedSave(t, func(id string) {
+		mode := os.FileMode(0o755)
+		if id == "CS-0002" {
+			mode = 0o555
+		}
+		if err := os.Chmod(dir, mode); err != nil {
+			t.Error(err)
+		}
+	})
+	var report bulkReport
+	if code := h.runJSONFailing(&report, "changeset", "rollback-lost", "--reason", "x", "--apply"); code == ExitOK {
+		t.Fatal("exit 0 with a failed record")
+	}
+	if ids(report.Written) != "CS-0001,CS-0003" || ids(report.Errored) != "CS-0002" {
+		t.Fatalf("report = %+v", report)
+	}
+}
+
+func TestRollbackLostCountsWhatItDoesNotApplyToAndAdvisesTruthfully(t *testing.T) {
+	h := rollbackFixture(t)
+	var report bulkReport
+	h.runJSON(&report, "changeset", "rollback-lost", "--reason", "x")
+	if ids(report.NotApplicable) != "CS-0002,CS-0003" {
+		t.Fatalf("not applicable = %+v", report.NotApplicable)
+	}
+	if reasonOf(report.NotApplicable, "CS-0003", "payments") != "already recorded" ||
+		reasonOf(report.NotApplicable, "CS-0002", "payments") != "nothing lost" {
+		t.Fatalf("reasons = %+v", report.NotApplicable)
+	}
+	text := strings.Join(strings.Fields(h.mustRun("changeset", "rollback-lost", "--reason", "x")), " ")
+	for _, want := range []string{"1 return point(s): already recorded", "1 return point(s): nothing lost",
+		"edit the record by hand and set rollback_lost on that participant"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in %s", want, text)
+		}
+	}
+	if strings.Contains(text, "single-id form") {
+		t.Errorf("advice points at the same guard: %s", text)
 	}
 }

@@ -92,11 +92,12 @@ func read(root, id string) Snapshot {
 
 // SaveUnchanged writes set only when the record on disk still holds the bytes
 // it was read from, and returns ErrConflict otherwise, leaving the edit that
-// arrived in between in place.
+// arrived in between in place. A record that vanished or cannot be read now is
+// a record that changed since it was read, so it is a conflict too.
 func SaveUnchanged(root string, set Changeset, original []byte) error {
 	current, err := os.ReadFile(filepath.Join(root, Path(set.ID)))
 	if err != nil {
-		return fmt.Errorf("read changeset %s: %w", set.ID, err)
+		return fmt.Errorf("%s: %w (%w)", set.ID, ErrConflict, err)
 	}
 	if !bytes.Equal(current, original) {
 		return fmt.Errorf("%s: %w", set.ID, ErrConflict)

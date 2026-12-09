@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -23,25 +24,47 @@ type bulkOutcome struct {
 //
 // Every record the command considered is in exactly one list. A record left out
 // of the report would read as one the command never saw, which is the silent
-// gap a bulk command must not open.
+// gap a bulk command must not open. NotApplicable holds the records the command
+// does not apply to; the text report counts them by reason instead of listing
+// each, because a workspace carries hundreds of them.
 type bulkReport struct {
-	Applied    bool          `json:"applied"`
-	Written    []bulkOutcome `json:"written"`
-	Skipped    []bulkOutcome `json:"skipped"`
-	Conflicted []bulkOutcome `json:"conflicted"`
+	Applied       bool          `json:"applied"`
+	Written       []bulkOutcome `json:"written"`
+	Skipped       []bulkOutcome `json:"skipped"`
+	Conflicted    []bulkOutcome `json:"conflicted"`
+	Errored       []bulkOutcome `json:"errored"`
+	NotApplicable []bulkOutcome `json:"not_applicable"`
 }
 
 func newBulkReport(applied bool) bulkReport {
-	return bulkReport{Applied: applied, Written: []bulkOutcome{}, Skipped: []bulkOutcome{}, Conflicted: []bulkOutcome{}}
+	return bulkReport{Applied: applied, Written: []bulkOutcome{}, Skipped: []bulkOutcome{},
+		Conflicted: []bulkOutcome{}, Errored: []bulkOutcome{}, NotApplicable: []bulkOutcome{}}
 }
 
-// notCanonicalReason is why a record a save would rewrite is left alone.
-const notCanonicalReason = "a save would rewrite more than the one field (a hand comment, hand formatting, or reordered keys); use the single-id form"
+// notCanonicalPrefix is why a record a save would rewrite is left alone. Each
+// command appends the way forward that does not run the same guard.
+const notCanonicalPrefix = "a save would rewrite more than the one field (a hand comment, hand formatting, or reordered keys); "
+
+const (
+	notCanonicalRecordReason       = notCanonicalPrefix + "use `vat changeset record <id>` for it"
+	notCanonicalRollbackLostReason = notCanonicalPrefix + "edit the record by hand and set rollback_lost on that participant"
+)
+
+// beforeGuardedSave runs just before the guarded save; a test uses it to change
+// a record at the one moment no fixture can otherwise reach.
+var beforeGuardedSave = func(string) {}
+
+// saveGuarded is the one way a bulk command writes a record.
+func saveGuarded(root string, updated changeset.Changeset, original []byte) error {
+	beforeGuardedSave(updated.ID)
+	return changeset.SaveUnchanged(root, updated, original)
+}
 
 // bulkWrite applies one record's change through the read-compare-write guard,
-// filing the outcome where it belongs.
-func bulkWrite(root string, report *bulkReport, outcome bulkOutcome, updated changeset.Changeset, original []byte) error {
-	err := changeset.SaveUnchanged(root, updated, original)
+// filing the outcome where it belongs. A failure is the record's own: the
+// caller carries on with the next one.
+func bulkWrite(root string, report *bulkReport, outcome bulkOutcome, updated changeset.Changeset, original []byte) {
+	err := saveGuarded(root, updated, original)
 	switch {
 	case err == nil:
 		report.Written = append(report.Written, outcome)
@@ -49,15 +72,15 @@ func bulkWrite(root string, report *bulkReport, outcome bulkOutcome, updated cha
 		outcome.Reason = "changed on disk since it was read; the edit was kept"
 		report.Conflicted = append(report.Conflicted, outcome)
 	default:
-		return err
+		outcome.Reason = err.Error()
+		report.Errored = append(report.Errored, outcome)
 	}
-	return nil
 }
 
 // printBulkReport writes the report as text or JSON. writtenWord names what
 // happened to a written record; without --apply the line says it would be.
 // nothing is the line printed when the report is empty.
-func printBulkReport(env *Env, report bulkReport, writtenWord, nothing string) error {
+func printBulkReport(env *Env, report bulkReport, writtenWord, nothing, noun string) error {
 	if env.JSON {
 		if err := emitJSON(env, report); err != nil {
 			return err
@@ -76,17 +99,43 @@ func printBulkReport(env *Env, report bulkReport, writtenWord, nothing string) e
 		for _, item := range report.Conflicted {
 			env.Printer.Status(ui.LevelFail, bulkSubject(item), "conflicted: "+item.Reason)
 		}
-		if len(report.Written)+len(report.Skipped)+len(report.Conflicted) == 0 {
+		for _, item := range report.Errored {
+			env.Printer.Status(ui.LevelFail, bulkSubject(item), "failed: "+item.Reason)
+		}
+		if len(report.Written)+len(report.Skipped)+len(report.Conflicted)+len(report.Errored) == 0 {
 			env.Printer.Println(nothing)
 		}
+		printNotApplicable(env, report.NotApplicable, noun)
 		if !report.Applied && len(report.Written) > 0 {
 			env.Printer.Hint("Nothing was written. Run again with --apply to write.")
 		}
 	}
-	if len(report.Conflicted) > 0 {
+	switch {
+	case len(report.Conflicted) > 0 && len(report.Errored) > 0:
+		return findingsErrorf("%d record(s) changed while vat was writing and %d could not be written; run again",
+			len(report.Conflicted), len(report.Errored))
+	case len(report.Conflicted) > 0:
 		return findingsErrorf("%d record(s) changed while vat was writing; run again", len(report.Conflicted))
+	case len(report.Errored) > 0:
+		return findingsErrorf("%d record(s) could not be written", len(report.Errored))
 	}
 	return nil
+}
+
+// printNotApplicable prints one count line per reason, in a stable order.
+func printNotApplicable(env *Env, items []bulkOutcome, noun string) {
+	counts := map[string]int{}
+	for _, item := range items {
+		counts[item.Reason]++
+	}
+	reasons := make([]string, 0, len(counts))
+	for reason := range counts {
+		reasons = append(reasons, reason)
+	}
+	sort.Strings(reasons)
+	for _, reason := range reasons {
+		env.Printer.Println(fmt.Sprintf("%d %s: %s", counts[reason], noun, reason))
+	}
 }
 
 func bulkSubject(item bulkOutcome) string {
@@ -139,20 +188,26 @@ func runChangesetRecordBulk(env *Env, set *flag.FlagSet, knowledge *changesetKno
 		}
 		record := snapshot.Set
 		outcome.Objective = record.Objective
-		if len(record.Knowledge) > 0 || strings.TrimSpace(record.NoRecordReason) != "" {
-			continue
-		}
 		closedAt, dateErr := parseCalendarDate(record.ClosedAt)
-		if dateErr == nil && !closedAt.Before(cutoff) {
+		switch {
+		case len(record.Knowledge) > 0:
+			outcome.Reason = "already has knowledge"
+		case strings.TrimSpace(record.NoRecordReason) != "":
+			outcome.Reason = "already has a reason"
+		case record.Status != changeset.StatusClosed:
+			outcome.Reason = "not closed"
+		case dateErr == nil && !closedAt.Before(cutoff):
+			outcome.Reason = "closed on or after the date"
+		}
+		if outcome.Reason != "" {
+			report.NotApplicable = append(report.NotApplicable, outcome)
 			continue
 		}
 		switch {
-		case record.Status != changeset.StatusClosed:
-			outcome.Reason = fmt.Sprintf("status is %s, not closed", record.Status)
 		case dateErr != nil:
 			outcome.Reason = fmt.Sprintf("closed_at %q is not a date of the form YYYY-MM-DD", record.ClosedAt)
 		case !snapshot.Canonical():
-			outcome.Reason = notCanonicalReason
+			outcome.Reason = notCanonicalRecordReason
 		}
 		if outcome.Reason != "" {
 			report.Skipped = append(report.Skipped, outcome)
@@ -162,12 +217,9 @@ func runChangesetRecordBulk(env *Env, set *flag.FlagSet, knowledge *changesetKno
 			report.Written = append(report.Written, outcome)
 			continue
 		}
-		updated := changeset.WithKnowledge(record, nil, reason)
-		if err := bulkWrite(ws.Root, &report, outcome, updated, snapshot.Bytes); err != nil {
-			return err
-		}
+		bulkWrite(ws.Root, &report, outcome, changeset.WithKnowledge(record, nil, reason), snapshot.Bytes)
 	}
-	return printBulkReport(env, report, "settled", "No closed changeset before that date is unsettled.")
+	return printBulkReport(env, report, "settled", "No closed changeset before that date is unsettled.", "changeset(s)")
 }
 
 // parseCalendarDate reads a date strictly: time.Parse already refuses a day

@@ -1,13 +1,17 @@
 package cli
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/takealook97/vat/internal/changeset"
+	"github.com/takealook97/vat/internal/ui"
 )
 
 // bulkFixture writes records straight through Save, which is how every record
@@ -60,15 +64,20 @@ func TestRecordClosedBeforeListsWithoutWriting(t *testing.T) {
 	before := snapshot(t, h.root)
 	output := h.mustRun("changeset", "record", "--closed-before", "2026-02-01", "--no-record", "predates knowledge tracking")
 	output = strings.Join(strings.Fields(output), " ")
-	for _, want := range []string{"CS-0001 would be settled: work CS-0001", "CS-0005 skipped: status is open", "CS-0006 skipped: status is abandoned",
-		`CS-0007 skipped: closed_at "soon"`, "CS-0008 skipped: a save would rewrite", "CS-0009 skipped: a save would rewrite", "CS-0010 skipped: could not be read", "--apply"} {
+	for _, want := range []string{"CS-0001 would be settled: work CS-0001", `CS-0007 skipped: closed_at "soon"`, "CS-0008 skipped: a save would rewrite", "CS-0009 skipped: a save would rewrite", "CS-0010 skipped: could not be read", "--apply"} {
 		if !strings.Contains(output, want) {
 			t.Errorf("missing %q in:\n%s", want, output)
 		}
 	}
-	for _, absent := range []string{"CS-0002", "CS-0003", "CS-0004"} {
+	for _, absent := range []string{"CS-0002", "CS-0003", "CS-0004", "CS-0005", "CS-0006"} {
 		if strings.Contains(output, absent) {
-			t.Errorf("%s listed:\n%s", absent, output)
+			t.Errorf("%s listed line by line:\n%s", absent, output)
+		}
+	}
+	for _, count := range []string{"2 changeset(s): not closed", "1 changeset(s): closed on or after the date",
+		"1 changeset(s): already has knowledge", "1 changeset(s): already has a reason"} {
+		if !strings.Contains(output, count) {
+			t.Errorf("missing count line %q in:\n%s", count, output)
 		}
 	}
 	assertUnchanged(t, before, snapshot(t, h.root))
@@ -81,7 +90,7 @@ func TestRecordClosedBeforeApplySettlesOnlyCandidates(t *testing.T) {
 	if code := h.runJSON(&report, "changeset", "record", "--closed-before", "2026-02-01", "--no-record", "predates knowledge tracking", "--apply"); code != ExitOK {
 		t.Fatalf("exit %d", code)
 	}
-	if ids(report.Written) != "CS-0001" || ids(report.Skipped) != "CS-0005,CS-0006,CS-0007,CS-0008,CS-0009,CS-0010" || len(report.Conflicted) != 0 || !report.Applied {
+	if ids(report.Written) != "CS-0001" || ids(report.Skipped) != "CS-0007,CS-0008,CS-0009,CS-0010" || ids(report.NotApplicable) != "CS-0002,CS-0003,CS-0004,CS-0005,CS-0006" || len(report.Conflicted) != 0 || !report.Applied {
 		t.Fatalf("report = %+v", report)
 	}
 	settled, err := changeset.Load(h.root, "CS-0001")
@@ -136,7 +145,7 @@ func TestRecordClosedBeforeWithNoRecordsSaysSo(t *testing.T) {
 	var report bulkReport
 	h.runJSON(&report, "changeset", "record", "--closed-before", "2026-02-01", "--no-record", "x")
 	raw, _ := json.Marshal(report)
-	if string(raw) != `{"applied":false,"written":[],"skipped":[],"conflicted":[]}` {
+	if string(raw) != `{"applied":false,"written":[],"skipped":[],"conflicted":[],"errored":[],"not_applicable":[]}` {
 		t.Fatal(string(raw))
 	}
 }
@@ -149,10 +158,98 @@ func TestBulkWriteKeepsAnEditThatArrivedAfterTheRead(t *testing.T) {
 	writeFile(t, path, edited)
 	report := newBulkReport(true)
 	updated := changeset.WithKnowledge(snapshot.Set, nil, "x")
-	if err := bulkWrite(h.root, &report, bulkOutcome{ID: "CS-0001"}, updated, snapshot.Bytes); err != nil {
-		t.Fatal(err)
-	}
+	bulkWrite(h.root, &report, bulkOutcome{ID: "CS-0001"}, updated, snapshot.Bytes)
 	if ids(report.Conflicted) != "CS-0001" || readFile(t, path) != edited {
 		t.Fatalf("report = %+v", report)
 	}
+}
+
+// threeClosed saves three closed, canonical records that every bulk command
+// would settle.
+func threeClosed(t *testing.T) *workspaceFixture {
+	t.Helper()
+	h := adoptedFixture(t, "payments")
+	for _, id := range []string{"CS-0001", "CS-0002", "CS-0003"} {
+		set := changeset.Changeset{ID: id, Objective: "work " + id, Status: changeset.StatusClosed,
+			OpenedAt: "2025-12-01", ClosedAt: "2026-01-10", Acceptance: "passes",
+			Repositories: []changeset.Participant{{Name: "payments", RollbackPoint: missingPoint}}}
+		if err := changeset.Save(h.root, set); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return h
+}
+
+func onGuardedSave(t *testing.T, hook func(id string)) {
+	t.Helper()
+	original := beforeGuardedSave
+	t.Cleanup(func() { beforeGuardedSave = original })
+	beforeGuardedSave = hook
+}
+
+func TestRecordClosedBeforeReportsEveryRecordWhenOneVanishesMidRun(t *testing.T) {
+	h := threeClosed(t)
+	onGuardedSave(t, func(id string) {
+		if id == "CS-0002" {
+			if err := os.Remove(h.path(changeset.Path(id))); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	var report bulkReport
+	code := h.runJSONFailing(&report, "changeset", "record", "--closed-before", "2026-02-01", "--no-record", "x", "--apply")
+	if code == ExitOK {
+		t.Fatal("exit 0 with a conflicted record")
+	}
+	if ids(report.Written) != "CS-0001,CS-0003" || ids(report.Conflicted) != "CS-0002" {
+		t.Fatalf("report = %+v", report)
+	}
+}
+
+func TestRecordClosedBeforeReportsARecordThatCannotBeWrittenAndCarriesOn(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory that refuses writes")
+	}
+	h := threeClosed(t)
+	dir := filepath.Dir(h.path(changeset.Path("CS-0001")))
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	onGuardedSave(t, func(id string) {
+		mode := os.FileMode(0o755)
+		if id == "CS-0002" {
+			mode = 0o555
+		}
+		if err := os.Chmod(dir, mode); err != nil {
+			t.Error(err)
+		}
+	})
+	var report bulkReport
+	code := h.runJSONFailing(&report, "changeset", "record", "--closed-before", "2026-02-01", "--no-record", "x", "--apply")
+	if code == ExitOK {
+		t.Fatal("exit 0 with a failed record")
+	}
+	if ids(report.Written) != "CS-0001,CS-0003" || ids(report.Errored) != "CS-0002" || report.Errored[0].Reason == "" {
+		t.Fatalf("report = %+v", report)
+	}
+}
+
+func TestRecordClosedBeforeNamesGuardSkipsWithAdviceThatDoesNotLoop(t *testing.T) {
+	h := bulkFixture(t)
+	output := strings.Join(strings.Fields(h.mustRun("changeset", "record", "--closed-before", "2026-02-01", "--no-record", "x")), " ")
+	if !strings.Contains(output, "CS-0008 skipped: a save would rewrite more than the one field") ||
+		!strings.Contains(output, "use `vat changeset record <id>` for it") || strings.Contains(output, "single-id form") {
+		t.Fatalf("advice: %s", output)
+	}
+}
+
+// runJSONFailing is runJSON for a run that is expected to exit non-zero: the
+// error line follows the JSON document, so the first document is decoded.
+func (h *workspaceFixture) runJSONFailing(target any, args ...string) int {
+	h.t.Helper()
+	var out, errOut bytes.Buffer
+	env := &Env{Printer: ui.NewWith(&out, &errOut, false), Now: testNow, Cwd: h.root, Root: h.root, JSON: true, Yes: true}
+	code := dispatch(context.Background(), env, Root(), args, nil)
+	if err := json.NewDecoder(&out).Decode(target); err != nil {
+		h.t.Fatalf("no JSON report for %v: %v\n%s", args, err, out.String())
+	}
+	return code
 }

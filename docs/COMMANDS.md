@@ -1238,16 +1238,25 @@ date (the day itself is excluded), and neither `knowledge` nor
 `no_record_reason`. One reason for many records is the person's own statement
 about each of them, so repair and hooks never run it. Without `--apply` it lists
 each candidate and writes nothing; with `--apply` it writes the reason. Every
-record it considered is reported as settled, skipped with why, or conflicted. A
-record without a reason that is open, rolled back, or abandoned, or whose
-`closed_at` is not a `YYYY-MM-DD` date, is skipped. So is a record that does not
-load, and a record whose bytes differ from what vat would write for it — a hand
-comment, hand formatting, or reordered keys — because a whole-record save would
-rewrite more than the one field; use the single-id form for it. A record that
-changed between the read and the write is conflicted, keeps the edit, and makes
-the command exit 1. An identifier, `--knowledge`, a blank reason, or a date that
-is not a real calendar day is a usage error. `--json` prints `applied` and the
-`written`, `skipped`, and `conflicted` lists.
+record it looked at is reported. Text prints one line for each record that is
+settled, skipped, conflicted, or failed, and one count line per reason for the
+records it does not apply to: not closed, closed on or after the date, already
+has knowledge, already has a reason. A record whose `closed_at` is not a
+`YYYY-MM-DD` date is skipped, so is a record that does not load, and so is a
+record whose bytes differ from what vat would write for it — a hand comment,
+hand formatting, or reordered keys — because a whole-record save would rewrite
+more than the one field; use `vat changeset record <id>` for it. A record that
+changed between the read and the write, or that vanished or became unreadable,
+is conflicted and keeps the edit. Any other failure to write is reported on that
+record as failed. One record's failure never ends the run: the rest are
+processed, the report prints with what was already written, and the command
+exits 1 when any record conflicted or failed. An identifier, `--knowledge`, a
+blank reason, or a date that is not a real calendar day is a usage error.
+`--json` prints `applied` and the `written`, `skipped`, `conflicted`, `errored`,
+and `not_applicable` lists, which together name every changeset with its reason.
+The comparison runs immediately before the atomic write. The single-record
+writers hold no lock, so neither does this command, and an edit that lands
+inside that instant is not detected.
 
 `changeset/closed-unrecorded` warns when a closed record has neither knowledge links nor a
 reason. Authorising `decisions` alone do not satisfy it. The remedy is `vat changeset record <id> --knowledge <ids>` or
@@ -1283,10 +1292,22 @@ a shallow or partial clone, an abbreviated id, and a lookup that fails for any
 other reason are each skipped with why, never called lost. Without `--apply`
 nothing is written; with it the reason goes into `rollback_lost` under the same
 guards as `record --closed-before`: a record whose bytes differ from what vat
-would write for it is skipped, and one that changed between the read and the
-write is conflicted, keeps the edit, and makes the command exit 1. `--json`
-prints `applied` and the `written`, `skipped`, and `conflicted` lists, each item
-naming the changeset and the participant. No field is added to the record.
+would write for it is skipped, with the advice to edit the record by hand and
+set `rollback_lost` on that participant; one that changed between the read and
+the write, or vanished, is conflicted and keeps the edit; any other write
+failure is reported on that record, the run continues, and the command exits 1
+when any record conflicted or failed. A participant is judged only when its
+directory is the top level of a repository of its own, so an empty `.git`
+directory is not cloned. A remote with `promisor` set, like a partial-clone
+filter, makes a clone partial, and the lookup runs with `GIT_NO_LAZY_FETCH=1`,
+so the preview fetches nothing. A record in which two participants share a name
+is skipped, because a write addresses a participant by name. Text prints a line
+for each skipped, written, conflicted, and failed participant and a count line
+per reason for the points it does not apply to (no return point recorded,
+already recorded, nothing lost). `--json` prints `applied` and the `written`,
+`skipped`, `conflicted`, `errored`, and `not_applicable` lists, each item naming
+the changeset and the participant. The comparison and its limit are those of
+`record --closed-before`. No field is added to the record.
 
 See [CHANGESETS.md](CHANGESETS.md).
 

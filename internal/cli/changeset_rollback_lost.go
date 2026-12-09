@@ -178,25 +178,34 @@ func runChangesetRollbackLost(ctx context.Context, env *Env, args []string) erro
 			report.Skipped = append(report.Skipped, bulkOutcome{ID: snapshot.ID, Reason: "could not be read: " + snapshot.Err.Error()})
 			continue
 		}
-		if err := rollbackLostRecord(ctx, ws, &report, snapshot, reason, *apply); err != nil {
-			return err
-		}
+		rollbackLostRecord(ctx, ws, &report, snapshot, reason, *apply)
 	}
-	return printBulkReport(env, report, "recorded", "No recorded return point is missing from this clone.")
+	return printBulkReport(env, report, "recorded", "No recorded return point is missing from this clone.", "return point(s)")
 }
 
 // rollbackLostRecord judges every participant of one readable record and, with apply,
 // writes all of its losses in one save so the guard compares once.
-func rollbackLostRecord(ctx context.Context, ws *workspace.Workspace, report *bulkReport, snapshot changeset.Snapshot, reason string, apply bool) error {
+func rollbackLostRecord(ctx context.Context, ws *workspace.Workspace, report *bulkReport, snapshot changeset.Snapshot, reason string, apply bool) {
 	updated := snapshot.Set
 	var lost []bulkOutcome
+	if len(snapshot.Set.Repositories) == 0 {
+		report.NotApplicable = append(report.NotApplicable, bulkOutcome{ID: snapshot.ID, Reason: "no return point recorded"})
+	}
 	for _, participant := range snapshot.Set.Repositories {
+		outcome := bulkOutcome{ID: snapshot.ID, Participant: participant.Name}
 		if participant.RollbackPoint == "" || participant.RollbackLost != "" {
+			outcome.Reason = "no return point recorded"
+			if participant.RollbackPoint != "" {
+				outcome.Reason = "already recorded"
+			}
+			report.NotApplicable = append(report.NotApplicable, outcome)
 			continue
 		}
-		outcome := bulkOutcome{ID: snapshot.ID, Participant: participant.Name}
 		skip, present := judgeReturnPoint(ctx, ws, participant)
 		switch {
+		case present:
+			outcome.Reason = "nothing lost"
+			report.NotApplicable = append(report.NotApplicable, outcome)
 		case skip != "":
 			outcome.Reason = skip
 			report.Skipped = append(report.Skipped, outcome)
@@ -207,41 +216,41 @@ func rollbackLostRecord(ctx context.Context, ws *workspace.Workspace, report *bu
 		}
 	}
 	if len(lost) == 0 {
-		return nil
+		return
 	}
-	if hasDuplicateName(snapshot.Set.Repositories) {
+	reasonSkip := ""
+	switch {
+	case hasDuplicateName(snapshot.Set.Repositories):
 		// The update helper addresses a participant by name, so a write could
 		// land on the entry that was not judged.
-		for _, outcome := range lost {
-			outcome.Reason = "two participants share a name, so the write could land on the wrong one; edit the record by hand"
-			report.Skipped = append(report.Skipped, outcome)
-		}
-		return nil
+		reasonSkip = "two participants share a name, so the write could land on the wrong one; edit the record by hand"
+	case !snapshot.Canonical():
+		reasonSkip = notCanonicalRollbackLostReason
 	}
-	if !snapshot.Canonical() {
+	if reasonSkip != "" {
 		for _, outcome := range lost {
-			outcome.Reason = notCanonicalReason
+			outcome.Reason = reasonSkip
 			report.Skipped = append(report.Skipped, outcome)
 		}
-		return nil
+		return
 	}
 	if !apply {
 		report.Written = append(report.Written, lost...)
-		return nil
+		return
 	}
-	err := changeset.SaveUnchanged(ws.Root, updated, snapshot.Bytes)
-	switch {
-	case err == nil:
-		report.Written = append(report.Written, lost...)
-	case errors.Is(err, changeset.ErrConflict):
-		for _, outcome := range lost {
+	err := saveGuarded(ws.Root, updated, snapshot.Bytes)
+	for _, outcome := range lost {
+		switch {
+		case err == nil:
+			report.Written = append(report.Written, outcome)
+		case errors.Is(err, changeset.ErrConflict):
 			outcome.Reason = "changed on disk since it was read; the edit was kept"
 			report.Conflicted = append(report.Conflicted, outcome)
+		default:
+			outcome.Reason = err.Error()
+			report.Errored = append(report.Errored, outcome)
 		}
-	default:
-		return err
 	}
-	return nil
 }
 
 func hasDuplicateName(participants []changeset.Participant) bool {
