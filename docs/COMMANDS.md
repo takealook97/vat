@@ -322,13 +322,17 @@ this build reads.
 `requires.vat` is widened only from `>=A <B`, only when `B` is the first
 version of the running minor line, and only its upper bound: a 0.9 release turns
 `>=0.8.0 <0.9.0` into `>=0.8.0 <0.10.0` and leaves every other byte of
-`vat.yaml` alone. A workspace with no `requires` gains none. This is the one
-command a vat past the range may run. When it may not widen, because the range
-has another form, admits an older line, `--keep-requires` was given, the
-running version is not a release, or the scalar's text is in a form vat does
-not rewrite (a flow mapping, an anchor, a quoted key), it writes nothing in any
-step, says why in one line, naming the constraint to write by hand, and exits
-`1`; `--check` reports the same and plans no change to `vat.yaml`. A
+`vat.yaml` alone. A workspace with no `requires` gains none. Of the commands
+that open a workspace, this is the one a vat past the range may run. When
+the range does not admit the running vat and repair may not widen it, because
+the range has another form, admits an older line, `--keep-requires` was given,
+the running version is not a release, or the scalar's text is in a form vat
+does not rewrite (a flow mapping, an anchor, a quoted key), it writes nothing
+in any step, says why in one line, and exits `1`; the line names the range to
+set by hand only when the text on disk is the obstacle. With a vat the range
+admits, `--keep-requires` leaves the range alone and the other steps run.
+For a refused run, `--check` reports the same and plans no change to
+`vat.yaml`. A
 `vat.yaml` that is a symbolic link is never rewritten, neither replaced nor
 written through, and counts as such a form. The widening keeps the file's
 permission bits. If the

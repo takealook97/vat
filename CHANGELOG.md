@@ -16,14 +16,20 @@ Notable changes to `vat`. The format follows
   branch, or touches a remote, and it does not act on the findings that need a
   person; it counts them per rule. `--check` writes nothing, creates no lock
   file, and exits `1` when any step has work.
-- A binary newer than a workspace's `requires.vat` may run `vat repair` and
-  nothing else. Repair widens only the upper bound of the form `>=A <B`, only
-  when `B` starts the running minor line (`>=0.8.0 <0.9.0` becomes
-  `>=0.8.0 <0.10.0` under 0.9), and changes no other byte of `vat.yaml`. It
-  never adds a range, never moves the lower bound, never rewrites a `vat.yaml`
-  that is a symbolic link, and keeps the file's permission bits. When it may
-  not widen, or `--keep-requires` is given, it writes nothing in any step and
-  exits `1` naming the constraint to write by hand. SPEC 4.4 states the rule.
+- A binary newer than a workspace's `requires.vat` may open that workspace only
+  through `vat repair`; commands that open no workspace, such as `vat version`,
+  still run. Repair widens only the upper bound of the form `>=A <B`, only when
+  `B` starts the running minor line (`>=0.8.0 <0.9.0` becomes `>=0.8.0 <0.10.0`
+  under 0.9), and changes no other byte of `vat.yaml`. It never adds a range,
+  never moves the lower bound, never rewrites a `vat.yaml` that is a symbolic
+  link, and keeps the file's permission bits. When the range does not admit the
+  running binary and either repair may not widen it or `--keep-requires` is
+  given, it writes nothing in any step and exits `1`. Under `--keep-requires`
+  the message says the range does not admit the running version; otherwise it
+  says why the range cannot be widened, and names the range to set by hand when
+  the text on disk is the obstacle. With a binary the range admits,
+  `--keep-requires` leaves the range alone and the other steps run. SPEC 4.4
+  states the rule.
 - `vat hooks install | check | remove`. A clone opts in to running
   `vat repair --quiet --keep-requires` after every merge; nothing is installed
   unless `install` is run, and the opt-in is the local git config key
@@ -50,21 +56,25 @@ Notable changes to `vat`. The format follows
   landed local branches and their remote counterparts, and the containers,
   networks and images of compose projects wholly inside the workspace on a
   local engine. `--data` adds ignored files in removed worktrees and the
-  projects' volumes, and is not recoverable. `--remote <name>` names the
-  remote whose branches count as landed. It never removes an unpushed commit,
-  an unmerged branch, a stash, a dirty tree, a protected branch, a branch that
+  projects' volumes, and is not recoverable. `--remote <name>` names the remote
+  whose branches count as landed. It never removes an unpushed commit, an
+  unmerged branch, a stash, a dirty tree, a protected branch, a branch that
   moved on the remote, a locked or missing worktree, or a docker resource it
-  cannot place inside the workspace; it lists each one and exits `1` while
-  unlanded work remains. Its stated limits: commits reachable only from a
-  reflog are not judged; a partial clone, by its configuration in any of its
-  worktrees, is not judged and its items are `blocked`, because a lookup there
-  could fetch; a volume that does not say
-  whose it is is `retained`; a resource on a non-local engine is never
-  cleaned; the docker inventory is read again before each removal, and a
-  change made in the one docker command between that reading and the removal
-  is not seen. Every git command it runs has `core.fsmonitor=false`, so a plan
-  starts no file-system monitor; other vat commands that read status still
-  start one, as `git status` does. **clean** is a row in the vocabulary table of docs/METHODOLOGY.md.
+  cannot place inside the workspace. It reports what it leaves that is unlanded
+  or that it could not judge, and exits `1` while unlanded work remains. Its
+  stated limits: commits reachable only from a reflog are not judged; a partial
+  clone, by its configuration in any of its worktrees or worktree configuration
+  files, is not judged and its items are `blocked`, because a lookup there
+  could fetch; a volume that does not say whose it is is `retained`; a resource
+  on a non-local engine is never cleaned; the docker inventory is read again
+  before each removal, and a change made in the one docker command between that
+  reading and the removal is not seen; once one container of a project is
+  blocked, nothing more of that project is removed; a workspace root that is
+  itself a linked worktree has its main tree's findings reported at the
+  workspace root. Every git command it runs has `core.fsmonitor=false`, so a
+  plan starts no file-system monitor; other vat commands that read status still
+  start one, as `git status` does. **clean** is a row in the vocabulary table
+  of docs/METHODOLOGY.md.
 - `vat changeset record --closed-before <YYYY-MM-DD> --no-record "<reason>"`
   settles every closed changeset closed before that date that has neither
   knowledge nor a reason, and `vat changeset rollback-lost [<id>] --reason
@@ -93,10 +103,10 @@ Notable changes to `vat`. The format follows
 
 - Upgrading from 0.8: the `vat upgrade` of 0.8.2 does not know about
   `vat repair`. After the first upgrade to 0.9, run `vat repair` once by hand
-  in each workspace. Until then, every other command refuses a workspace whose
-  `requires.vat` range ends below 0.9, exits `1`, and says to run
-  `vat repair`. From 0.9 on, `vat upgrade` runs the new binary's repair
-  itself.
+  in each workspace. Until then, every other command that opens a workspace
+  whose `requires.vat` range does not admit 0.9 refuses it, exits `1`, and
+  says to run `vat repair`. From 0.9 on, `vat upgrade` runs the new binary's
+  repair itself after it installs a newer version, as described below.
 - On a workspace with no `requires.vat` range, repair rebuilds the brain
   projections in this binary's format, as `vat brain build` does. A binary
   older than 0.8.0 then reports `brain/generated-drift` on `brain/CURRENT.md`
