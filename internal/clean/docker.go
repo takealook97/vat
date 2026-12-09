@@ -253,6 +253,13 @@ func (p *dockerPlan) apply(ctx context.Context, client dockerx.Client, _ Options
 			out = append(out, withState(action.item, StateRetained, "it was already gone"))
 			continue
 		}
+		// The key can now name another resource: a volume is keyed by its
+		// name, and one recreated under it says nothing of the one judged.
+		if !belongs(r, action.project, action.allowed) {
+			out = append(out, withState(action.item, StateBlocked,
+				"it changed since it was inspected, so it was not removed"))
+			continue
+		}
 		if r.Kind != dockerx.KindContainer && usedOutside(r, action.allowed) {
 			out = append(out, withState(action.item, StateBlocked, "a container outside the project began using it"))
 			continue

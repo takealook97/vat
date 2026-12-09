@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/takealook97/vat/internal/clean"
+	"github.com/takealook97/vat/internal/dockerx"
 )
 
 // GIT_GRAFT_FILE moves the grafts file out of the repository, where the check
@@ -141,5 +142,42 @@ func TestANestedRepositoryMarkerInAnotherCaseIsStillARepository(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(nested, ".GIT")); err != nil {
 		t.Errorf("the nested repository was deleted: %v", err)
+	}
+}
+
+// A volume is keyed by its name, so the fresh inventory can hold a different
+// volume under the key the plan judged. Ownership is judged again on it.
+func TestAVolumeThatChangedSinceItWasInspectedIsNotRemoved(t *testing.T) {
+	cases := []struct {
+		name    string
+		project string
+		removed bool
+	}{
+		{"recreated without the label", "", false},
+		{"recreated by another project", "other", false},
+		{"unchanged", "app", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			d := newFakeDocker(f.root)
+			d.resources = append(d.resources, dockerx.Resource{Kind: "volume", ID: "spare", Name: "spare", Project: "app"})
+			later := append([]dockerx.Resource{}, d.resources[:len(d.resources)-1]...)
+			d.later = append(later, dockerx.Resource{Kind: "volume", ID: "spare", Name: "spare", Project: tc.project})
+
+			report := f.run(clean.Options{Apply: true, Data: true}, d)
+
+			removed := false
+			for _, call := range d.calls {
+				removed = removed || call == "rm volume spare"
+			}
+			if removed != tc.removed {
+				t.Errorf("spare removed = %v, want %v: %v", removed, tc.removed, d.calls)
+			}
+			got := item(report, "volume", "app/spare")
+			if !tc.removed && (got.State != clean.StateBlocked || !strings.Contains(got.Reason, "changed since it was inspected")) {
+				t.Errorf("spare: %+v", got)
+			}
+		})
 	}
 }
