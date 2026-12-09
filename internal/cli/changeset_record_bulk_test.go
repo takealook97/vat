@@ -1,8 +1,6 @@
 package cli
 
 import (
-	"bytes"
-	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -11,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/takealook97/vat/internal/changeset"
-	"github.com/takealook97/vat/internal/ui"
 )
 
 // bulkFixture writes records straight through Save, which is how every record
@@ -241,15 +238,54 @@ func TestRecordClosedBeforeNamesGuardSkipsWithAdviceThatDoesNotLoop(t *testing.T
 	}
 }
 
-// runJSONFailing is runJSON for a run that is expected to exit non-zero: the
-// error line follows the JSON document, so the first document is decoded.
+// runJSONFailing is runJSON for a run that is expected to exit non-zero. The
+// whole of stdout must be the one document: a sentence after it would break
+// every reader that parses the stream.
 func (h *workspaceFixture) runJSONFailing(target any, args ...string) int {
 	h.t.Helper()
-	var out, errOut bytes.Buffer
-	env := &Env{Printer: ui.NewWith(&out, &errOut, false), Now: testNow, Cwd: h.root, Root: h.root, JSON: true, Yes: true}
-	code := dispatch(context.Background(), env, Root(), args, nil)
-	if err := json.NewDecoder(&out).Decode(target); err != nil {
-		h.t.Fatalf("no JSON report for %v: %v\n%s", args, err, out.String())
+	code, stdout, _ := h.runSplit(args...)
+	if err := json.Unmarshal([]byte(stdout), target); err != nil {
+		h.t.Fatalf("stdout of %v is not one JSON document: %v\n%s", args, err, stdout)
 	}
 	return code
+}
+
+func TestBulkCommandsPrintOneJSONDocumentWhenARecordConflicts(t *testing.T) {
+	for name, args := range map[string][]string{
+		"record --closed-before": {"changeset", "record", "--closed-before", "2026-02-01", "--no-record", "x", "--apply"},
+		"rollback-lost":          {"changeset", "rollback-lost", "--reason", "x", "--apply"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := threeClosed(t)
+			onGuardedSave(t, func(id string) {
+				if id == "CS-0002" {
+					if err := os.Remove(h.path(changeset.Path(id))); err != nil {
+						t.Error(err)
+					}
+				}
+			})
+			code, stdout, _ := h.runSplit(args...)
+			if code != ExitFindings {
+				t.Fatalf("exit = %d, want %d", code, ExitFindings)
+			}
+			if !json.Valid([]byte(stdout)) {
+				t.Fatalf("stdout is not one JSON document:\n%s", stdout)
+			}
+		})
+	}
+}
+
+func TestBulkCommandsStillSumUpAFailureInText(t *testing.T) {
+	h := threeClosed(t)
+	onGuardedSave(t, func(id string) {
+		if id == "CS-0002" {
+			if err := os.Remove(h.path(changeset.Path(id))); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	code, output := h.run("changeset", "record", "--closed-before", "2026-02-01", "--no-record", "x", "--apply")
+	if code != ExitFindings || !strings.Contains(output, "1 record(s) changed while vat was writing; run again") {
+		t.Fatalf("exit %d, output:\n%s", code, output)
+	}
 }

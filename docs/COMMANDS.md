@@ -1254,6 +1254,8 @@ exits 1 when any record conflicted or failed. An identifier, `--knowledge`, a
 blank reason, or a date that is not a real calendar day is a usage error.
 `--json` prints `applied` and the `written`, `skipped`, `conflicted`, `errored`,
 and `not_applicable` lists, which together name every changeset with its reason.
+With `--json`, stdout holds that one document and nothing after it, also when the
+command exits 1; the sentence that sums up a failure is printed in text only.
 The replacement is written to a temporary file first, and the comparison runs
 right before the rename. The single-record writers hold no lock, so neither does
 this command, and an edit that lands between the comparison and the rename is
@@ -1308,7 +1310,8 @@ per reason for the points it does not apply to (no return point recorded,
 already recorded, nothing lost). `--json` prints `applied` and the `written`,
 `skipped`, `conflicted`, `errored`, and `not_applicable` lists, each item naming
 the changeset and the participant. The comparison and its limit are those of
-`record --closed-before`. No field is added to the record.
+`record --closed-before`, and so is the `--json` stream: one document and nothing
+after it, also when the command exits 1. No field is added to the record.
 
 See [CHANGESETS.md](CHANGESETS.md).
 

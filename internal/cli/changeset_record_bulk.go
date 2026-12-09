@@ -110,16 +110,29 @@ func printBulkReport(env *Env, report bulkReport, writtenWord, nothing, noun str
 			env.Printer.Hint("Nothing was written. Run again with --apply to write.")
 		}
 	}
-	switch {
-	case len(report.Conflicted) > 0 && len(report.Errored) > 0:
-		return findingsErrorf("%d record(s) changed while vat was writing and %d could not be written; run again",
-			len(report.Conflicted), len(report.Errored))
-	case len(report.Conflicted) > 0:
-		return findingsErrorf("%d record(s) changed while vat was writing; run again", len(report.Conflicted))
-	case len(report.Errored) > 0:
-		return findingsErrorf("%d record(s) could not be written", len(report.Errored))
+	return bulkFailure(env, report)
+}
+
+// bulkFailure is the findings error for a report that holds a conflicted or an
+// errored record, or nil. The summary sentence belongs to text output: under
+// --json the same facts are in the document, and the error message would be
+// printed to stdout after it, so the stream would no longer be one document.
+func bulkFailure(env *Env, report bulkReport) error {
+	conflicted, errored := len(report.Conflicted), len(report.Errored)
+	if conflicted == 0 && errored == 0 {
+		return nil
 	}
-	return nil
+	if env.JSON {
+		return findingsErrorf("")
+	}
+	switch {
+	case conflicted > 0 && errored > 0:
+		return findingsErrorf("%d record(s) changed while vat was writing and %d could not be written; run again",
+			conflicted, errored)
+	case conflicted > 0:
+		return findingsErrorf("%d record(s) changed while vat was writing; run again", conflicted)
+	}
+	return findingsErrorf("%d record(s) could not be written", errored)
 }
 
 // printNotApplicable prints one count line per reason, in a stable order.
