@@ -23,6 +23,7 @@ const (
 // requiresStep adopts the running minor line in requires.vat.
 type requiresStep struct{ keep bool }
 
+// Name reports the step's identifier, requires.
 func (requiresStep) Name() string { return requiresStepName }
 
 // widening returns the range this run would write, if any.
@@ -41,6 +42,7 @@ func (s requiresStep) widening(in Input) (manifest.Requires, bool) {
 	return next, true
 }
 
+// Plan lists the manifest file when requires.vat would be widened to the running minor line.
 func (s requiresStep) Plan(_ context.Context, in Input) ([]string, error) {
 	if _, ok := s.widening(in); !ok {
 		return []string{}, nil
@@ -48,6 +50,7 @@ func (s requiresStep) Plan(_ context.Context, in Input) ([]string, error) {
 	return []string{manifest.FileName}, nil
 }
 
+// Apply widens requires.vat to the running minor line and lists the manifest file it saved.
 func (s requiresStep) Apply(_ context.Context, in Input) ([]string, error) {
 	next, ok := s.widening(in)
 	if !ok {
@@ -95,12 +98,15 @@ func (brainStep) store(ws *workspace.Workspace) (*brain.Store, string, bool, err
 // brainExpiryStep is what `vat brain sweep --apply` does.
 type brainExpiryStep struct{ brainStep }
 
+// Name reports the step's identifier, brain-expiry.
 func (brainExpiryStep) Name() string { return brainExpiryStepName }
 
+// Plan lists the records an expiry sweep would transition, without changing them.
 func (s brainExpiryStep) Plan(_ context.Context, in Input) ([]string, error) {
 	return s.sweep(in, false)
 }
 
+// Apply transitions the expired records and lists the files it changed.
 func (s brainExpiryStep) Apply(_ context.Context, in Input) ([]string, error) {
 	return s.sweep(in, true)
 }
@@ -121,12 +127,15 @@ func (s brainExpiryStep) sweep(in Input, apply bool) ([]string, error) {
 // brainArchiveStep is what `vat brain archive --apply` does.
 type brainArchiveStep struct{ brainStep }
 
+// Name reports the step's identifier, brain-archive.
 func (brainArchiveStep) Name() string { return brainArchiveStepName }
 
+// Plan lists the source and destination paths an archive run would move, without moving them.
 func (s brainArchiveStep) Plan(_ context.Context, in Input) ([]string, error) {
 	return s.archive(in, false)
 }
 
+// Apply moves the archivable records and lists the source and destination paths.
 func (s brainArchiveStep) Apply(_ context.Context, in Input) ([]string, error) {
 	return s.archive(in, true)
 }
@@ -147,12 +156,15 @@ func (s brainArchiveStep) archive(in Input, apply bool) ([]string, error) {
 // gitignoreStep is the managed .gitignore region.
 type gitignoreStep struct{}
 
+// Name reports the step's identifier, gitignore.
 func (gitignoreStep) Name() string { return gitignoreStepName }
 
+// Plan lists the .gitignore file when its managed region is out of date.
 func (gitignoreStep) Plan(_ context.Context, in Input) ([]string, error) {
 	return lint.PlanGitignore(in.Workspace)
 }
 
+// Apply rewrites the managed .gitignore region and lists the files it changed.
 func (gitignoreStep) Apply(_ context.Context, in Input) ([]string, error) {
 	return lint.FixGitignore(in.Workspace)
 }
@@ -160,12 +172,15 @@ func (gitignoreStep) Apply(_ context.Context, in Input) ([]string, error) {
 // harnessStep is the harness render `vat lint --fix` does.
 type harnessStep struct{}
 
+// Name reports the step's identifier, harness.
 func (harnessStep) Name() string { return harnessStepName }
 
+// Plan lists the generated harness files that differ from a fresh render.
 func (harnessStep) Plan(_ context.Context, in Input) ([]string, error) {
 	return lint.PlanHarness(in.Workspace)
 }
 
+// Apply renders the harness files and lists the ones it wrote.
 func (harnessStep) Apply(_ context.Context, in Input) ([]string, error) {
 	return lint.RenderHarness(in.Workspace)
 }
@@ -173,12 +188,15 @@ func (harnessStep) Apply(_ context.Context, in Input) ([]string, error) {
 // brainProjectionsStep is the projection build `vat lint --fix` does.
 type brainProjectionsStep struct{}
 
+// Name reports the step's identifier, brain-projections.
 func (brainProjectionsStep) Name() string { return brainProjectionsStepName }
 
+// Plan lists the brain projection files that are missing or stale.
 func (brainProjectionsStep) Plan(_ context.Context, in Input) ([]string, error) {
 	return lint.PlanBrainProjections(in.Workspace)
 }
 
+// Apply rebuilds the brain projections and lists the files it wrote.
 func (brainProjectionsStep) Apply(_ context.Context, in Input) ([]string, error) {
 	return lint.BuildBrainProjections(in.Workspace)
 }

@@ -52,7 +52,7 @@ func RewriteRequires(data []byte, old, next Requires) ([]byte, error) {
 	// edit did, the file must now read as exactly the manifest it was meant to.
 	rewritten, err := Parse(out)
 	if err != nil {
-		return nil, fmt.Errorf("%w: the rewritten file does not parse: %v", errUnsupportedRequires, err)
+		return nil, fmt.Errorf("%w: the rewritten file does not parse: %w", errUnsupportedRequires, err)
 	}
 	if !reflect.DeepEqual(rewritten, WithRequires(original, next)) {
 		return nil, fmt.Errorf("%w: the rewritten file reads differently", errUnsupportedRequires)

@@ -62,7 +62,7 @@ func TestRepairJSONHasEmptyArraysNotNull(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &result); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	var names []string
+	names := make([]string, 0, len(result.Steps))
 	for _, step := range result.Steps {
 		names = append(names, step.Name)
 	}
