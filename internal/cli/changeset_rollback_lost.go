@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -47,7 +48,7 @@ var objectLookup = gitObjectLookup
 // gitObjectLookup returns (false, nil) only for the one answer that means
 // missing: `git cat-file -e` exiting 1 with nothing on stderr.
 func gitObjectLookup(ctx context.Context, dir, oid string) (bool, error) {
-	_, err := gitx.Run(ctx, dir, "cat-file", "-e", oid)
+	_, err := gitx.RunNoLazyFetch(ctx, dir, "cat-file", "-e", oid)
 	if err == nil {
 		return true, nil
 	}
@@ -69,15 +70,50 @@ func incompleteClone(ctx context.Context, dir string) (string, error) {
 	if shallow == "true" {
 		return "a shallow clone lacks history that exists upstream", nil
 	}
-	filters, err := gitx.Run(ctx, dir, "config", "--get-regexp", `^(remote\..*\.partialclonefilter|extensions\.partialclone)$`)
+	filters, err := configLines(ctx, dir, "--get-regexp", `^(remote\..*\.partialclonefilter|extensions\.partialclone)$`)
+	if err != nil {
+		return "", err
+	}
+	// A promisor remote makes a missing object fetchable even with no filter
+	// configured. The boolean read accepts every spelling git does.
+	promisors, err := configLines(ctx, dir, "--bool", "--get-regexp", `^remote\..*\.promisor$`)
+	if err != nil {
+		return "", err
+	}
+	if filters != "" || strings.Contains(promisors, " true") {
+		return "a partial clone fetches objects on demand, so a missing one may exist upstream", nil
+	}
+	return "", nil
+}
+
+// configLines runs `git config` and returns its output; exit 1 means no match.
+func configLines(ctx context.Context, dir string, args ...string) (string, error) {
+	out, err := gitx.Run(ctx, dir, append([]string{"config"}, args...)...)
 	var exitErr *exec.ExitError
 	if err != nil && (!errors.As(err, &exitErr) || exitErr.ExitCode() != 1) {
 		return "", fmt.Errorf("check for a partial clone: %w", err)
 	}
-	if strings.TrimSpace(filters) != "" {
-		return "a partial clone fetches objects on demand, so a missing one may exist upstream", nil
+	return strings.TrimSpace(out), nil
+}
+
+// isOwnRepository is true only when dir is the top level of a repository of its
+// own. An empty .git directory passes gitx.IsRepository, and git then answers
+// for the enclosing workspace, whose objects say nothing about this participant.
+func isOwnRepository(ctx context.Context, dir string) bool {
+	if !gitx.IsRepository(dir) {
+		return false
 	}
-	return "", nil
+	top, err := gitx.ToplevelOf(ctx, dir)
+	if err != nil {
+		return false
+	}
+	return sameResolved(top, dir)
+}
+
+func sameResolved(a, b string) bool {
+	resolvedA, errA := filepath.EvalSymlinks(a)
+	resolvedB, errB := filepath.EvalSymlinks(b)
+	return errA == nil && errB == nil && resolvedA == resolvedB
 }
 
 // judgeReturnPoint returns "" when the point is definitively missing from a
@@ -88,7 +124,7 @@ func judgeReturnPoint(ctx context.Context, ws *workspace.Workspace, participant 
 	if !governed {
 		return "not a repository in the manifest", false
 	}
-	if !gitx.IsRepository(dir) {
+	if !isOwnRepository(ctx, dir) {
 		return "not cloned here, so its history cannot be read", false
 	}
 	if !objectIDPattern.MatchString(participant.RollbackPoint) {
@@ -173,6 +209,15 @@ func rollbackLostRecord(ctx context.Context, ws *workspace.Workspace, report *bu
 	if len(lost) == 0 {
 		return nil
 	}
+	if hasDuplicateName(snapshot.Set.Repositories) {
+		// The update helper addresses a participant by name, so a write could
+		// land on the entry that was not judged.
+		for _, outcome := range lost {
+			outcome.Reason = "two participants share a name, so the write could land on the wrong one; edit the record by hand"
+			report.Skipped = append(report.Skipped, outcome)
+		}
+		return nil
+	}
 	if !snapshot.Canonical() {
 		for _, outcome := range lost {
 			outcome.Reason = notCanonicalReason
@@ -197,4 +242,15 @@ func rollbackLostRecord(ctx context.Context, ws *workspace.Workspace, report *bu
 		return err
 	}
 	return nil
+}
+
+func hasDuplicateName(participants []changeset.Participant) bool {
+	seen := make(map[string]bool, len(participants))
+	for _, participant := range participants {
+		if seen[participant.Name] {
+			return true
+		}
+		seen[participant.Name] = true
+	}
+	return false
 }
