@@ -577,8 +577,8 @@ Removed with `git worktree remove <path>`, never `--force`.
   passes, such as a volume recreated under the same name without the project's
   label or with another project's, is `blocked` because it changed since it
   was inspected, and is not removed. No force flag,
-  no prune. The engine is chosen once, the way the docker command line
-  chooses it: `DOCKER_CONTEXT` when set, else `DOCKER_HOST`, else the current
+  no prune. The engine is chosen once per run, the inspection after the
+  removals included, the way the docker command line chooses it: `DOCKER_CONTEXT` when set, else `DOCKER_HOST`, else the current
   context. Every later docker command names that engine with `--host` and runs
   without `DOCKER_CONTEXT` or `DOCKER_HOST` in its environment, so the engine
   classified as local is the engine acted on.

@@ -142,13 +142,61 @@ func TestEndpointPrefersDockerHostThenTheContext(t *testing.T) {
 	if err != nil || !ep.Local || ep.Host != "unix:///run/docker.sock" {
 		t.Fatalf("context endpoint = %+v, %v", ep, err)
 	}
+	if n := len(calls()); n != 1 {
+		t.Errorf("the context was asked %d times", n)
+	}
+	// A client decides once, so DOCKER_HOST is read by a new one.
+	other, otherCalls := fake(t, map[string]reply{})
 	t.Setenv("DOCKER_HOST", "tcp://192.0.2.1:2376")
-	ep, err = client.Endpoint(ctx)
+	ep, err = other.Endpoint(ctx)
 	if err != nil || ep.Local {
 		t.Fatalf("DOCKER_HOST endpoint = %+v, %v", ep, err)
 	}
-	if n := len(calls()); n != 1 {
-		t.Errorf("DOCKER_HOST still asked the context: %d calls", n)
+	if got := strings.Join(otherCalls(), ""); got != "" {
+		t.Errorf("DOCKER_HOST still asked the context: %q", got)
+	}
+}
+
+// The engine is decided once per client, and the command builds one client
+// per invocation: a context switch in the middle of a run cannot send the
+// inspection after the removals to another engine.
+func TestTheEndpointIsDecidedOncePerClient(t *testing.T) {
+	ctx := context.Background()
+	const first, second = "unix:///run/fixture-first.sock", "unix:///run/fixture-second.sock"
+	client, calls := fake(t, map[string]reply{
+		"context inspect --format {{json .Endpoints.docker.Host}} -- first":  {Out: `"` + first + `"`},
+		"context inspect --format {{json .Endpoints.docker.Host}} -- second": {Out: `"` + second + `"`},
+		"--host " + first + " container ls --all --quiet --no-trunc":         {},
+		"--host " + first + " network ls --quiet --no-trunc":                 {},
+		"--host " + first + " volume ls --quiet":                             {},
+		"--host " + first + " image ls --all --quiet --no-trunc":             {},
+	})
+	t.Setenv("DOCKER_HOST", "")
+	t.Setenv("DOCKER_CONTEXT", "first")
+	if _, err := client.Endpoint(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DOCKER_CONTEXT", "second")
+
+	ep, err := client.Endpoint(ctx)
+	if err != nil || ep.Host != first {
+		t.Fatalf("second Endpoint = %+v, %v; want %s", ep, err, first)
+	}
+	if _, err := client.Inventory(ctx); err != nil {
+		t.Fatalf("Inventory after the switch: %v", err)
+	}
+
+	inspections := 0
+	for _, call := range calls() {
+		if strings.HasPrefix(call, "context inspect") {
+			inspections++
+		}
+		if strings.Contains(call, second) {
+			t.Errorf("a command went to the second engine: %q", call)
+		}
+	}
+	if inspections != 1 {
+		t.Errorf("the context was inspected %d times: %v", inspections, calls())
 	}
 }
 
@@ -270,11 +318,15 @@ func TestMissingBinaryAndUnreachableDaemonAreDistinct(t *testing.T) {
 	if _, err := missing.Endpoint(ctx); !errors.Is(err, dockerx.ErrNotInstalled) {
 		t.Errorf("missing binary endpoint: %v", err)
 	}
+	if _, err := missing.Endpoint(ctx); !errors.Is(err, dockerx.ErrNotInstalled) {
+		t.Errorf("a second Endpoint did not repeat the first answer: %v", err)
+	}
+	hosted := dockerx.NewWithBinary(filepath.Join(t.TempDir(), "no-such-docker"))
 	t.Setenv("DOCKER_HOST", localHost)
-	if _, err := missing.Endpoint(ctx); err != nil {
+	if _, err := hosted.Endpoint(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := missing.Inventory(ctx); !errors.Is(err, dockerx.ErrNotInstalled) {
+	if _, err := hosted.Inventory(ctx); !errors.Is(err, dockerx.ErrNotInstalled) {
 		t.Errorf("missing binary: %v", err)
 	}
 	down, _ := resolvedFake(t, map[string]reply{})

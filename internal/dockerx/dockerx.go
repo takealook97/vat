@@ -99,6 +99,14 @@ func New() Client { return &cli{bin: "docker"} }
 type cli struct {
 	bin  string
 	host string
+	// decided holds the first answer of Endpoint, error included, which every
+	// later call returns: one invocation acts on one engine.
+	decided *decision
+}
+
+type decision struct {
+	endpoint Endpoint
+	err      error
 }
 
 // selectors are the variables through which the docker command line picks an
@@ -155,12 +163,23 @@ func verb(args []string) string {
 
 // Endpoint decides the engine once, the way the docker command line does:
 // DOCKER_CONTEXT when set, else DOCKER_HOST, else the current context. Every
-// later command of this client goes to that engine and no other.
+// later command of this client goes to that engine and no other, and a later
+// call returns the same answer without reading the environment or the context
+// again, so a context switched during a run cannot change the engine.
 //
 // `docker --help` documents that a context overrides DOCKER_HOST. Reading
 // DOCKER_HOST first would classify one engine while the child, inheriting
 // DOCKER_CONTEXT, acted on another.
 func (c *cli) Endpoint(ctx context.Context) (Endpoint, error) {
+	if c.decided == nil {
+		endpoint, err := c.resolve(ctx)
+		c.decided = &decision{endpoint: endpoint, err: err}
+	}
+	return c.decided.endpoint, c.decided.err
+}
+
+// resolve reads the selectors and, when they say so, the context.
+func (c *cli) resolve(ctx context.Context) (Endpoint, error) {
 	host := os.Getenv("DOCKER_HOST")
 	name := os.Getenv("DOCKER_CONTEXT")
 	if name != "" || host == "" {
