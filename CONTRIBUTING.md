@@ -109,6 +109,42 @@ Commit messages, code, comments, and documentation are all in English.
   earns its place by recording the reasoning, the trade-off, or the failure
   that a future reader would otherwise re-discover.
 
+## Compatibility check
+
+`make check` proves the tree against itself. It does not prove that a workspace
+written by an older vat still behaves under this one. `scripts/compat-check.sh`
+does. It builds v0.6.5, v0.7.0, v0.8.0 and v0.8.2 from their tags and the
+working tree as the candidate, writes one small workspace with each old binary,
+and checks, for each workspace with and without a `requires.vat` range, that:
+
+- every read command writes nothing, and the candidate prints what v0.8.2
+  prints (exit code, stdout and stderr), except for a short, commented list of
+  permitted differences at the top of the script;
+- a range that ends below the candidate makes every read command refuse with the
+  code and message the too-new refusal has always had, naming `vat repair`;
+- `vat repair` moves only the upper bound of that range, changes nothing on a
+  second run, and leaves a workspace every older binary the range admits still
+  reads without a new error.
+
+Run it before a release, from a clean checkout with the tags fetched:
+
+```sh
+./scripts/compat-check.sh
+```
+
+It exits 0 only when every check holds, 1 when one fails, and 2 when it could
+not run (a missing tag or tool, a failed build). Three environment variables
+change what it covers: `VAT_COMPAT_VERSIONS` and `VAT_COMPAT_REFERENCE` choose
+the old releases and the one the candidate must match, and
+`VAT_COMPAT_CANDIDATE_VERSION` names the release the candidate is built as.
+`VAT_COMPAT_WORKSPACES`, a colon-separated list of absolute directories, adds
+the same checks on a copy of each one. The original is never written, and the
+script reports it if a person changed it during the run.
+
+It is not part of `make check` because it builds five binaries and runs several
+hundred commands, which takes a few minutes. It runs on one operating system, so
+CI remains the only proof for behaviour that differs between them.
+
 ## Design rules this project holds itself to
 
 These are not style preferences. A pull request that breaks one of them will be

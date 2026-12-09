@@ -28,6 +28,15 @@ binary, built from the exact commit that satisfies it.
 Run `make check`. The tag is the trigger and there is no gate after it: a tag
 pushed on a red tree publishes a red release.
 
+Run `./scripts/compat-check.sh` as well. `make check` tests the tree against
+itself; this checks that workspaces written by v0.6.5, v0.7.0, v0.8.0 and
+v0.8.2 behave the same under the new binary and that those releases still read a
+workspace after `vat repair`. It takes a few minutes and is not part of
+`make check` for that reason. A `FAIL` line is a compatibility break to settle
+before tagging, not a flake to rerun. To judge real workspaces, set
+`VAT_COMPAT_WORKSPACES` to their absolute paths separated by colons; the script
+works on copies and reports it if an original changed during the run.
+
 Decide the version from what changed, under semantic versioning. `vat` is a
 command-line contract, so a changed exit code, a removed flag, or a changed
 on-disk format is a breaking change even when no Go symbol moved.
