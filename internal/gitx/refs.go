@@ -226,3 +226,30 @@ func DeleteRemoteBranch(ctx context.Context, dir, remote, name, tip string) erro
 	_, err := Run(ctx, dir, "push", "--quiet", "--force-with-lease="+ref+":"+tip, "--", remote, ":"+ref)
 	return err
 }
+
+// FetchRefspecs returns every value of remote.<remote>.fetch, from every
+// configuration scope, in the order git reads them. None configured is an
+// empty list, not an error.
+func FetchRefspecs(ctx context.Context, dir, remote string) ([]string, error) {
+	out, err := runRaw(ctx, dir, "config", "-z", "--get-all", "remote."+remote+".fetch")
+	if err != nil {
+		if quietNegative(err) {
+			return []string{}, nil
+		}
+		return nil, err
+	}
+	specs := []string{}
+	for _, spec := range strings.Split(string(out), "\x00") {
+		if spec != "" {
+			specs = append(specs, spec)
+		}
+	}
+	return specs, nil
+}
+
+// HasCommit reports whether the object rev names is a commit present in the
+// repository at dir. Any failure, a missing object included, is false.
+func HasCommit(ctx context.Context, dir, rev string) bool {
+	_, err := Run(ctx, dir, "cat-file", "-e", rev+"^{commit}")
+	return err == nil
+}

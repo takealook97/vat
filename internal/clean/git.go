@@ -78,8 +78,14 @@ func discover(ctx context.Context, ws *workspace.Workspace) ([]*repo, []string) 
 	return repos, coverage
 }
 
-// goOnline fetches without pruning and reads the live branch tips.
+// goOnline fetches without pruning and reads the live branch tips. It does
+// not fetch at all when a configured refspec would write outside the
+// remote's tracking namespace.
 func (r *repo) goOnline(ctx context.Context, remote string) {
+	if reason := unsafeRefspecs(ctx, r.dir, remote); reason != "" {
+		r.offline = reason
+		return
+	}
 	if err := gitx.FetchKeepingRefs(ctx, r.dir, remote); err != nil {
 		r.offline = "could not fetch " + remote + ", so nothing here was removed"
 		return
@@ -90,6 +96,58 @@ func (r *repo) goOnline(ctx context.Context, remote string) {
 		return
 	}
 	r.online, r.live = true, live
+}
+
+// unsafeRefspecs returns why fetching remote could rewrite something other
+// than its own tracking refs, or "". A fetch follows the configured refspecs
+// before clean has read a single branch tip, so a refspec writing to
+// refs/heads/ would move a local branch onto the remote's commit and let it be
+// deleted as landed. The reason names the key, never the value.
+func unsafeRefspecs(ctx context.Context, dir, remote string) string {
+	key := "remote." + remote + ".fetch"
+	specs, err := gitx.FetchRefspecs(ctx, dir, remote)
+	if err != nil {
+		return "could not read " + key + ", so nothing was fetched or removed"
+	}
+	for _, spec := range specs {
+		if !tracksOnly(spec, remote) {
+			return key + " writes outside refs/remotes/" + remote + "/, so nothing was fetched or removed"
+		}
+	}
+	return ""
+}
+
+// tracksOnly reports whether a fetch refspec writes nowhere, or only under
+// refs/remotes/<remote>/.
+func tracksOnly(spec, remote string) bool {
+	if strings.HasPrefix(spec, "^") {
+		return true
+	}
+	_, dst, ok := strings.Cut(strings.TrimPrefix(spec, "+"), ":")
+	if !ok || dst == "" {
+		return true
+	}
+	prefix := "refs/remotes/" + remote + "/"
+	return strings.HasPrefix(dst, prefix) && len(dst) > len(prefix) && !strings.Contains(dst, "..")
+}
+
+// landing is what work must reach to count as landed.
+type landing struct {
+	// revs are the commits or refs work must be an ancestor of, every one.
+	revs []string
+	// name is how a reason calls them, such as origin/main.
+	name string
+}
+
+// landed reports whether tip is an ancestor of every landing revision.
+func (l landing) landed(ctx context.Context, dir, tip string) (bool, error) {
+	for _, rev := range l.revs {
+		ok, err := gitx.IsAncestor(ctx, dir, tip, rev)
+		if err != nil || !ok {
+			return false, err
+		}
+	}
+	return len(l.revs) > 0, nil
 }
 
 // worktreeAction and branchAction are what apply does, decided by the plan.
@@ -132,37 +190,60 @@ func judgeRepo(ctx context.Context, ws *workspace.Workspace, r *repo, opts Optio
 	}
 	plan.judgeMainTree(ctx, ws, trees[0])
 
-	targetRef, blocked := plan.landingRef(ctx, opts.Remote)
+	target, blocked := plan.landingRef(ctx, opts)
 	occupied := map[string]bool{}
 	if trees[0].Branch != "" {
 		occupied[trees[0].Branch] = true
 	}
 	for _, tree := range trees[1:] {
-		if !plan.judgeLinkedTree(ctx, ws, tree, targetRef, blocked, opts) && tree.Branch != "" {
+		if !plan.judgeLinkedTree(ctx, ws, tree, target, blocked, opts) && tree.Branch != "" {
 			occupied[tree.Branch] = true
 		}
 	}
-	plan.judgeBranches(ctx, targetRef, blocked, occupied, opts)
+	plan.judgeBranches(ctx, target, blocked, occupied, opts)
 	if opts.Apply && !r.online {
 		plan.blockEverything(r.offline)
 	}
 	return plan
 }
 
-// landingRef names the tracking ref work must reach, or why it cannot be used.
-func (p *repoPlan) landingRef(ctx context.Context, remote string) (string, string) {
+// landingRef names what work must reach, or why nothing can be judged.
+//
+// A plan reads the cached tracking ref. --apply instead uses the commit the
+// remote reported in this run: a tracking ref survives the branch's deletion
+// on the server, and a refspec may never update it, so it can name history
+// that no live branch holds.
+func (p *repoPlan) landingRef(ctx context.Context, opts Options) (landing, string) {
+	remote := opts.Remote
 	remotes, err := gitx.RemoteNames(ctx, p.repo.dir)
 	if err != nil {
-		return "", "could not read remotes: " + gitx.Redact(err.Error())
+		return landing{}, "could not read remotes: " + gitx.Redact(err.Error())
 	}
 	if !contains(remotes, remote) {
-		return "", "no remote named " + remote
+		return landing{}, "no remote named " + remote
 	}
-	ref := "refs/remotes/" + remote + "/" + p.repo.target
+	if reason := unsafeRefspecs(ctx, p.repo.dir, remote); reason != "" {
+		return landing{}, reason
+	}
+	name := remote + "/" + p.repo.target
+	if opts.Apply {
+		tip, ok := p.repo.live[p.repo.target]
+		switch {
+		case !p.repo.online:
+			return landing{}, p.repo.offline
+		case !ok:
+			return landing{}, name + " is not on the remote, so nothing here is judged landed"
+		case !gitx.HasCommit(ctx, p.repo.dir, tip):
+			return landing{}, "the commit the remote reports for " + name +
+				" is not here after the fetch; the remote moved during the run or the fetch does not cover it"
+		}
+		return landing{revs: []string{tip}, name: name}, ""
+	}
+	ref := "refs/remotes/" + name
 	if !gitx.HasRef(ctx, p.repo.dir, ref) {
-		return "", "no " + remote + "/" + p.repo.target + " to judge landing against"
+		return landing{}, "no " + name + " to judge landing against"
 	}
-	return ref, ""
+	return landing{revs: []string{ref}, name: name}, ""
 }
 
 // judgeMainTree reports the work in the main worktree; it is never removed.
@@ -194,7 +275,7 @@ func (p *repoPlan) judgeMainTree(ctx context.Context, ws *workspace.Workspace, t
 // judgeLinkedTree reports one linked worktree and returns whether it would be
 // removed, which frees its branch for judgement.
 func (p *repoPlan) judgeLinkedTree(
-	ctx context.Context, ws *workspace.Workspace, tree gitx.Worktree, targetRef, blocked string, opts Options,
+	ctx context.Context, ws *workspace.Workspace, tree gitx.Worktree, target landing, blocked string, opts Options,
 ) bool {
 	name := displayPath(ws, tree.Path)
 	if _, err := os.Stat(tree.Path); err != nil || tree.Prunable {
@@ -233,13 +314,13 @@ func (p *repoPlan) judgeLinkedTree(
 		p.add(KindWorktree, name, StateBlocked, blocked)
 		return false
 	}
-	landed, err := gitx.IsAncestor(ctx, p.repo.dir, tree.Head, targetRef)
+	landed, err := target.landed(ctx, p.repo.dir, tree.Head)
 	if err != nil {
 		p.add(KindWorktree, name, StateBlocked, "could not judge landing: "+gitx.Redact(err.Error()))
 		return false
 	}
 	if !landed {
-		p.add(KindWorktree, name, StateUnlanded, "its HEAD is not on "+shortRef(targetRef))
+		p.add(KindWorktree, name, StateUnlanded, "its HEAD is not on "+target.name)
 		return false
 	}
 	ignored, err := gitx.IgnoredFiles(ctx, tree.Path)
@@ -251,7 +332,7 @@ func (p *repoPlan) judgeLinkedTree(
 		p.add(KindWorktree, name, StateHeld, fmt.Sprintf("landed, but holds %d ignored files; --data removes them", ignored))
 		return false
 	}
-	reason := "landed on " + shortRef(targetRef)
+	reason := "landed on " + target.name
 	if ignored > 0 {
 		reason += fmt.Sprintf(", with %d ignored files", ignored)
 	}
@@ -286,7 +367,7 @@ func (p *repoPlan) protectedPath(dir string) bool {
 
 // judgeBranches reports every local branch that is neither protected nor
 // checked out in a worktree that stays.
-func (p *repoPlan) judgeBranches(ctx context.Context, targetRef, blocked string, occupied map[string]bool, opts Options) {
+func (p *repoPlan) judgeBranches(ctx context.Context, target landing, blocked string, occupied map[string]bool, opts Options) {
 	branches, err := gitx.LocalBranches(ctx, p.repo.dir)
 	if err != nil {
 		p.add(KindBranch, "*", StateBlocked, "could not list branches: "+gitx.Redact(err.Error()))
@@ -313,7 +394,7 @@ func (p *repoPlan) judgeBranches(ctx context.Context, targetRef, blocked string,
 			p.add(KindBranch, b.Name, StateBlocked, blocked)
 			continue
 		}
-		p.judgeBranch(ctx, b, targetRef, opts.Remote, remoteIdentity(fetchURL, pushURLs, urlErr))
+		p.judgeBranch(ctx, b, target, opts.Remote, remoteIdentity(fetchURL, pushURLs, urlErr))
 	}
 	p.countOrphanRemoteBranches(ctx, opts.Remote, local)
 }
@@ -331,26 +412,26 @@ func remoteIdentity(fetch string, push []string, err error) string {
 	return ""
 }
 
-func (p *repoPlan) judgeBranch(ctx context.Context, b gitx.Branch, targetRef, remote, identity string) {
-	landed, err := gitx.IsAncestor(ctx, p.repo.dir, b.Tip, targetRef)
+func (p *repoPlan) judgeBranch(ctx context.Context, b gitx.Branch, target landing, remote, identity string) {
+	landed, err := target.landed(ctx, p.repo.dir, b.Tip)
 	if err != nil {
 		p.add(KindBranch, b.Name, StateBlocked, "could not judge landing: "+gitx.Redact(err.Error()))
 		return
 	}
 	if !landed {
-		p.add(KindBranch, b.Name, StateUnlanded, "not on "+shortRef(targetRef)+"; a squash or rebase does not count")
+		p.add(KindBranch, b.Name, StateUnlanded, "not on "+target.name+"; a squash or rebase does not count")
 		return
 	}
 	tracksSame := b.UpstreamRemote == remote && b.UpstreamBranch == b.Name
-	targetTip, err := gitx.Run(ctx, p.repo.dir, "rev-parse", "--verify", targetRef)
+	targetTip, err := gitx.Run(ctx, p.repo.dir, "rev-parse", "--verify", target.revs[0]+"^{commit}")
 	if err != nil {
-		p.add(KindBranch, b.Name, StateBlocked, "could not read "+shortRef(targetRef))
+		p.add(KindBranch, b.Name, StateBlocked, "could not read "+target.name)
 		return
 	}
 	if b.Tip == targetTip && !tracksSame {
 		moves, err := gitx.ReflogCount(ctx, p.repo.dir, b.Name)
 		if err != nil || moves <= 1 {
-			p.add(KindBranch, b.Name, StateRetained, "level with "+shortRef(targetRef)+" and never moved, so it may be new")
+			p.add(KindBranch, b.Name, StateRetained, "level with "+target.name+" and never moved, so it may be new")
 			return
 		}
 	}
@@ -364,7 +445,7 @@ func (p *repoPlan) judgeBranch(ctx context.Context, b gitx.Branch, targetRef, re
 		}
 		action.remote = counterpart
 	}
-	action.item = p.add(KindBranch, b.Name, StateRemovable, "landed on "+shortRef(targetRef))
+	action.item = p.add(KindBranch, b.Name, StateRemovable, "landed on "+target.name)
 	p.branches = append(p.branches, action)
 }
 
@@ -477,10 +558,11 @@ func (p *repoPlan) blockEverything(reason string) {
 // apply removes the planned worktrees, then branches, rechecking each first.
 func (p *repoPlan) apply(ctx context.Context, opts Options) []Item {
 	outcomes := make([]Item, 0, len(p.items))
-	// A blocked judgement made with fresh refs outranks re-inspection, which
-	// reads cached refs and could call the same item removable again.
+	// A judgement made against what the remote answered outranks
+	// re-inspection, which reads cached refs and could call the same item
+	// removable again.
 	for _, item := range p.items {
-		if item.State == StateBlocked {
+		if item.State != StateRemovable {
 			outcomes = append(outcomes, item)
 		}
 	}
@@ -548,8 +630,6 @@ func firstLine(s string) string {
 	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
 	return line
 }
-
-func shortRef(ref string) string { return strings.TrimPrefix(ref, "refs/remotes/") }
 
 func contains(list []string, value string) bool {
 	for _, item := range list {

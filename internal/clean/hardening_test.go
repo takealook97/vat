@@ -42,3 +42,109 @@ func TestAnIndexThatHidesPathsFromStatusBlocksTheWorktree(t *testing.T) {
 		t.Errorf("a sparse worktree whose skipped paths are absent = %s", got)
 	}
 }
+
+func TestARefspecThatWritesOutsideTheTrackingRefsStopsTheFetch(t *testing.T) {
+	f := newFixture(t)
+	unpublished := f.topic("topic")
+	git(t, f.root, "config", "--add", "remote.origin.fetch", "+refs/heads/main:refs/heads/topic")
+
+	for _, opts := range []clean.Options{{}, {Apply: true}} {
+		report := f.run(opts, nil)
+		got := item(report, clean.KindBranch, "topic")
+		if got.State == clean.StateRemoved || got.State == clean.StateRemovable {
+			t.Errorf("apply=%v: %+v", opts.Apply, got)
+		}
+		if strings.Contains(strings.Join(report.Coverage, "\n")+got.Reason, "refs/heads/main:") {
+			t.Errorf("a reason printed the refspec value: %+v", report)
+		}
+	}
+	if tip := git(t, f.root, "rev-parse", "refs/heads/topic"); tip != unpublished {
+		t.Errorf("the fetch moved topic from %s to %s", unpublished, tip)
+	}
+}
+
+// deleteRemoteMain points the remote's HEAD at fallback and deletes main there.
+func (f *fixture) deleteRemoteMain() {
+	f.t.Helper()
+	git(f.t, f.bare, "update-ref", "refs/heads/fallback", "refs/heads/main")
+	git(f.t, f.bare, "symbolic-ref", "HEAD", "refs/heads/fallback")
+	git(f.t, f.bare, "update-ref", "-d", "refs/heads/main")
+}
+
+func TestALandingTargetGoneFromTheRemoteBlocksTheRepository(t *testing.T) {
+	f := newFixture(t)
+	f.topic("topic")
+	f.land("topic")
+	tree := f.worktree("tree", "", "main")
+	f.deleteRemoteMain()
+
+	report := f.run(clean.Options{Apply: true}, nil)
+
+	if got := item(report, clean.KindBranch, "topic"); got.State != clean.StateBlocked ||
+		!strings.Contains(got.Reason, "origin/main is not on the remote") {
+		t.Errorf("topic: %+v", got)
+	}
+	if got := state(report, clean.KindWorktree, "../tree"); got != clean.StateBlocked {
+		t.Errorf("tree = %s", got)
+	}
+	if !hasRef(f.root, "refs/heads/topic") {
+		t.Error("topic was removed against a deleted target")
+	}
+	if _, err := os.Stat(tree); err != nil {
+		t.Errorf("the worktree was removed: %v", err)
+	}
+}
+
+func TestApplyJudgesAgainstWhatTheRemoteAnswersNotTheCachedRef(t *testing.T) {
+	f := newFixture(t)
+	f.topic("topic")
+	f.land("topic")
+	// The remote's main is rewritten to unrelated history, and the clone only
+	// fetches another branch, so the cached origin/main still holds topic.
+	other := filepath.Join(f.base, "other")
+	git(t, f.base, "clone", "--quiet", f.bare, other)
+	unrelated := git(t, other, "commit-tree", git(t, other, "rev-parse", "HEAD^{tree}"), "-m", "unrelated")
+	git(t, other, "push", "--quiet", "--force", "origin", unrelated+":refs/heads/main", unrelated+":refs/heads/other")
+	git(t, f.root, "config", "--replace-all", "remote.origin.fetch", "+refs/heads/other:refs/remotes/origin/other")
+
+	report := f.run(clean.Options{Apply: true}, nil)
+
+	if got := state(report, clean.KindBranch, "topic"); got != clean.StateUnlanded {
+		t.Errorf("topic = %s: %+v", got, report)
+	}
+	if !hasRef(f.root, "refs/heads/topic") {
+		t.Error("topic was removed against a stale tracking ref")
+	}
+}
+
+func TestATargetCommitTheFetchDidNotBringBlocks(t *testing.T) {
+	f := newFixture(t)
+	f.topic("topic")
+	f.land("topic")
+	other := filepath.Join(f.base, "other")
+	git(t, f.base, "clone", "--quiet", f.bare, other)
+	commit(t, other, "news.txt")
+	git(t, other, "push", "--quiet", "origin", "main")
+	git(t, f.root, "config", "--add", "remote.origin.fetch", "^refs/heads/main")
+
+	report := f.run(clean.Options{Apply: true}, nil)
+
+	if got := item(report, clean.KindBranch, "topic"); got.State != clean.StateBlocked ||
+		!strings.Contains(got.Reason, "is not here after the fetch") {
+		t.Errorf("topic: %+v", got)
+	}
+}
+
+func TestASingleBranchCloneAndAPullRequestRefspecStillWork(t *testing.T) {
+	f := newFixture(t)
+	f.topic("topic")
+	f.land("topic")
+	git(t, f.root, "config", "--replace-all", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main")
+	git(t, f.root, "config", "--add", "remote.origin.fetch", "+refs/pull/*/head:refs/remotes/origin/pr/*")
+
+	report := f.run(clean.Options{Apply: true}, nil)
+
+	if got := state(report, clean.KindBranch, "topic"); got != clean.StateRemoved {
+		t.Errorf("topic = %s: %+v", got, report)
+	}
+}

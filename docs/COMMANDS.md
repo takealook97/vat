@@ -495,9 +495,20 @@ what is proven finished, then inspects again so the report and the exit code
 describe what is left. When the fetch or the listing fails, every git item of
 that repository is `blocked` and nothing in it is removed; docker still runs.
 
+Before any fetch, every value of `remote.<remote>.fetch` is read. One whose
+destination is not under `refs/remotes/<remote>/` would let the fetch move a
+local branch, so the repository is not fetched and its git items are `blocked`,
+in the plan too; the reason names the key, never its value. A refspec without a
+destination, a negative refspec, and extra refspecs into
+`refs/remotes/<remote>/` are fine.
+
 Landed means an ancestor of `<remote>/<branch the repository ships from>`, the
 same branch [`vat ship`](#vat-ship) judges against. A squash-merged or rebased
-branch has not landed.
+branch has not landed. The plan reads the cached tracking ref, and a missing one
+is `blocked`. `--apply` instead judges against the commit `git ls-remote --heads`
+reports for that branch in this run: a target the remote no longer has, or whose
+reported commit is not present after the fetch (the remote moved during the run,
+or the refspecs do not cover it), makes the repository's git items `blocked`.
 
 | Flag | Effect |
 | --- | --- |
