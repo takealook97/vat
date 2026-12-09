@@ -53,3 +53,27 @@ func TestRepoListJSONEffectiveBranches(t *testing.T) {
 		t.Fatalf("tsv output changed:\n%q", tsv)
 	}
 }
+
+func TestRepoListNamesTheEffectiveDefaultWhenTheManifestOmitsIt(t *testing.T) {
+	h := newFixture(t)
+	h.mustRun("init", "--name", "acme")
+	h.mustRun("repo", "add", "first", "--origin", "https://example.invalid/first", "--no-clone")
+	path := h.path("vat.yaml")
+	text := readFile(t, path)
+	stripped := strings.Replace(text, "    default_branch: main\n", "", 1)
+	if stripped == text {
+		t.Fatalf("fixture manifest has no workspace default_branch line:\n%s", text)
+	}
+	writeFile(t, path, stripped)
+	_, output, stderr := h.runSplit("repo", "list")
+	var rows []struct {
+		Default   string `json:"workspace_default_branch"`
+		Effective string `json:"effective_branch"`
+	}
+	if err := json.Unmarshal([]byte(output), &rows); err != nil || len(rows) != 1 {
+		t.Fatalf("%v %s %s", err, output, stderr)
+	}
+	if rows[0].Default != "main" || rows[0].Effective != "main" {
+		t.Fatalf("row = %+v, want the effective default main in both", rows[0])
+	}
+}
