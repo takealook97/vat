@@ -230,10 +230,12 @@ func (p *dockerPlan) apply(ctx context.Context, client dockerx.Client, _ Options
 		}
 	}
 	// emptied are projects whose containers this run removed: their placement
-	// is gone because of the run, not because the project moved.
+	// is gone because of the run, not because the project moved. removed are
+	// the containers this run removed, by ID.
 	emptied := map[string]bool{}
+	removed := map[string]bool{}
 	for _, action := range p.actions {
-		r, blocked := p.recheck(ctx, client, action, emptied)
+		r, blocked := p.recheck(ctx, client, action, emptied, removed)
 		if blocked != nil {
 			out = append(out, *blocked)
 			continue
@@ -250,6 +252,7 @@ func (p *dockerPlan) apply(ctx context.Context, client dockerx.Client, _ Options
 		}
 		if r.Kind == dockerx.KindContainer {
 			emptied[action.project] = true
+			removed[r.ID] = true
 		}
 		out = append(out, withState(action.item, StateRemoved, action.item.Reason))
 	}
@@ -259,7 +262,7 @@ func (p *dockerPlan) apply(ctx context.Context, client dockerx.Client, _ Options
 // recheck reads the inventory and judges one planned resource on it. It
 // returns the item to report instead of removing, or nil when removal may go
 // ahead.
-func (p *dockerPlan) recheck(ctx context.Context, client dockerx.Client, action dockerAction, emptied map[string]bool) (dockerx.Resource, *Item) {
+func (p *dockerPlan) recheck(ctx context.Context, client dockerx.Client, action dockerAction, emptied, removed map[string]bool) (dockerx.Resource, *Item) {
 	block := func(state, reason string) (dockerx.Resource, *Item) {
 		item := withState(action.item, state, reason)
 		return dockerx.Resource{}, &item
@@ -286,6 +289,9 @@ func (p *dockerPlan) recheck(ctx context.Context, client dockerx.Client, action 
 	if !found {
 		return block(StateRetained, "it was already gone")
 	}
+	if placedThroughUsers(action.resource) {
+		return r, recheckUserPlaced(r, action, removed, block)
+	}
 	// The key can now name another resource: a volume is keyed by its name,
 	// and one recreated under it says nothing of the one judged.
 	if !belongs(r, action.project, action.allowed) {
@@ -295,4 +301,31 @@ func (p *dockerPlan) recheck(ctx context.Context, client dockerx.Client, action 
 		return block(StateBlocked, "a container outside the project began using it")
 	}
 	return r, nil
+}
+
+// placedThroughUsers is a volume the plan gave the project only because the
+// project's containers were its users: it carries no project label.
+func placedThroughUsers(r dockerx.Resource) bool {
+	return r.Kind == dockerx.KindVolume && r.Project == ""
+}
+
+// recheckUserPlaced judges such a volume on the fresh inventory. With its
+// users removed by this run it has no user left, and that is what the run
+// expects; any user it has now, or a planned user the run did not remove,
+// means its placement no longer holds.
+func recheckUserPlaced(r dockerx.Resource, action dockerAction, removed map[string]bool,
+	block func(state, reason string) (dockerx.Resource, *Item)) *Item {
+	changed := func() *Item {
+		_, item := block(StateBlocked, "it changed since it was inspected, so it was not removed")
+		return item
+	}
+	if r.Project != "" || !r.Anonymous || len(r.UsedBy) > 0 {
+		return changed()
+	}
+	for _, user := range action.resource.UsedBy {
+		if !removed[user] {
+			return changed()
+		}
+	}
+	return nil
 }

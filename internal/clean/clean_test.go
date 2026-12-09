@@ -494,9 +494,21 @@ func (d *fakeDocker) Remove(_ context.Context, kind, id string) error {
 	d.removed = append(d.removed, id)
 	kept := d.resources[:0:0]
 	for _, r := range d.resources {
-		if r.ID != id {
-			kept = append(kept, r)
+		if r.ID == id {
+			continue
 		}
+		// The engine builds each user list from the containers it holds now,
+		// so a removed container is nobody's user any more.
+		if kind == dockerx.KindContainer {
+			users := []string{}
+			for _, user := range r.UsedBy {
+				if user != id {
+					users = append(users, user)
+				}
+			}
+			r.UsedBy = users
+		}
+		kept = append(kept, r)
 	}
 	d.resources = kept
 	return nil
