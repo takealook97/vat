@@ -34,6 +34,21 @@ const (
 	workingDirLabel = "com.docker.compose.project.working_dir"
 )
 
+// Resource kinds.
+const (
+	KindContainer = "container"
+	KindNetwork   = "network"
+	KindVolume    = "volume"
+	KindImage     = "image"
+)
+
+// Listing flags shared by the four inventories.
+const (
+	flagQuiet   = "--quiet"
+	flagNoTrunc = "--no-trunc"
+	flagAll     = "--all"
+)
+
 // ErrNotInstalled means there is no docker executable to ask.
 var ErrNotInstalled = errors.New("docker is not installed")
 
@@ -140,7 +155,7 @@ func (c cli) Stop(ctx context.Context, id string) error {
 // Remove removes one resource by ID, never with a force or volume flag.
 func (c cli) Remove(ctx context.Context, kind, id string) error {
 	switch kind {
-	case "container", "network", "volume", "image":
+	case KindContainer, KindNetwork, KindVolume, KindImage:
 		_, err := c.run(ctx, kind, "rm", "--", id)
 		return err
 	}
@@ -184,24 +199,24 @@ type container struct {
 
 // inspect lists IDs with one command and decodes `<kind> inspect` of them into
 // out. An empty list makes no second call.
-func (c cli) inspect(ctx context.Context, kind string, list []string, out any) (bool, error) {
+func (c cli) inspect(ctx context.Context, kind string, list []string, out any) error {
 	raw, err := c.run(ctx, list...)
 	if err != nil {
-		return false, err
+		return err
 	}
 	ids := strings.Fields(string(raw))
 	if len(ids) == 0 {
-		return false, nil
+		return nil
 	}
 	args := append([]string{kind, "inspect", "--"}, uniq(ids)...)
 	data, err := c.run(ctx, args...)
 	if err != nil {
-		return false, err
+		return err
 	}
 	if err := json.Unmarshal(data, out); err != nil {
-		return false, fmt.Errorf("decode docker %s inspect: %w", kind, err)
+		return fmt.Errorf("decode docker %s inspect: %w", kind, err)
 	}
-	return true, nil
+	return nil
 }
 
 func (c cli) containers(ctx context.Context) ([]container, error) {
@@ -225,14 +240,14 @@ func (c cli) containers(ctx context.Context) ([]container, error) {
 			} `json:"Networks"`
 		} `json:"NetworkSettings"`
 	}
-	if _, err := c.inspect(ctx, "container", []string{"container", "ls", "--all", "--quiet", "--no-trunc"}, &raw); err != nil {
+	if err := c.inspect(ctx, KindContainer, []string{KindContainer, "ls", flagAll, flagQuiet, flagNoTrunc}, &raw); err != nil {
 		return nil, err
 	}
 	out := make([]container, 0, len(raw))
 	for _, r := range raw {
 		ct := container{
 			Resource: Resource{
-				Kind: "container", ID: r.ID, Name: strings.TrimPrefix(r.Name, "/"),
+				Kind: KindContainer, ID: r.ID, Name: strings.TrimPrefix(r.Name, "/"),
 				Project:    r.Config.Labels[projectLabel],
 				WorkingDir: r.Config.Labels[workingDirLabel],
 				Running:    r.State.Running,
@@ -261,7 +276,7 @@ func (c cli) networks(ctx context.Context, containers []container) ([]Resource, 
 		Labels     map[string]string          `json:"Labels"`
 		Containers map[string]json.RawMessage `json:"Containers"`
 	}
-	if _, err := c.inspect(ctx, "network", []string{"network", "ls", "--quiet", "--no-trunc"}, &raw); err != nil {
+	if err := c.inspect(ctx, KindNetwork, []string{KindNetwork, "ls", flagQuiet, flagNoTrunc}, &raw); err != nil {
 		return nil, err
 	}
 	out := make([]Resource, 0, len(raw))
@@ -275,7 +290,7 @@ func (c cli) networks(ctx context.Context, containers []container) ([]Resource, 
 				users = append(users, ct.ID)
 			}
 		}
-		out = append(out, Resource{Kind: "network", ID: r.ID, Name: r.Name, Project: r.Labels[projectLabel], UsedBy: uniq(users)})
+		out = append(out, Resource{Kind: KindNetwork, ID: r.ID, Name: r.Name, Project: r.Labels[projectLabel], UsedBy: uniq(users)})
 	}
 	return out, nil
 }
@@ -285,7 +300,7 @@ func (c cli) volumes(ctx context.Context, containers []container) ([]Resource, e
 		Name   string            `json:"Name"`
 		Labels map[string]string `json:"Labels"`
 	}
-	if _, err := c.inspect(ctx, "volume", []string{"volume", "ls", "--quiet"}, &raw); err != nil {
+	if err := c.inspect(ctx, KindVolume, []string{KindVolume, "ls", flagQuiet}, &raw); err != nil {
 		return nil, err
 	}
 	out := make([]Resource, 0, len(raw))
@@ -296,7 +311,7 @@ func (c cli) volumes(ctx context.Context, containers []container) ([]Resource, e
 				users = append(users, ct.ID)
 			}
 		}
-		out = append(out, Resource{Kind: "volume", ID: r.Name, Name: r.Name, Project: r.Labels[projectLabel], UsedBy: users})
+		out = append(out, Resource{Kind: KindVolume, ID: r.Name, Name: r.Name, Project: r.Labels[projectLabel], UsedBy: users})
 	}
 	return out, nil
 }
@@ -309,7 +324,7 @@ func (c cli) images(ctx context.Context, containers []container) ([]Resource, er
 			Labels map[string]string `json:"Labels"`
 		} `json:"Config"`
 	}
-	if _, err := c.inspect(ctx, "image", []string{"image", "ls", "--all", "--quiet", "--no-trunc"}, &raw); err != nil {
+	if err := c.inspect(ctx, KindImage, []string{KindImage, "ls", flagAll, flagQuiet, flagNoTrunc}, &raw); err != nil {
 		return nil, err
 	}
 	out := make([]Resource, 0, len(raw))
@@ -324,7 +339,7 @@ func (c cli) images(ctx context.Context, containers []container) ([]Resource, er
 				users = append(users, ct.ID)
 			}
 		}
-		out = append(out, Resource{Kind: "image", ID: r.ID, Name: name, Project: r.Config.Labels[projectLabel], UsedBy: users})
+		out = append(out, Resource{Kind: KindImage, ID: r.ID, Name: name, Project: r.Config.Labels[projectLabel], UsedBy: users})
 	}
 	return out, nil
 }

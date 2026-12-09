@@ -45,6 +45,7 @@ internal/manifest       vat.yaml schema, validation, immutable updates
 internal/workspace      root discovery, paths, the .gitignore region
 internal/gitx           the git command line
 internal/dockerx        the docker command line, narrowed to what clean needs
+internal/clean          vat clean: what finished work left behind, and the proof it landed
 internal/syncx          the update state machine
 internal/doctor         environment diagnosis
 internal/lint           workspace rules and safe repair

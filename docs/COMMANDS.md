@@ -455,6 +455,110 @@ opted in; its output elsewhere does not change.
 
 ---
 
+## vat clean
+
+```
+vat clean [--apply] [--data] [--remote <name>]
+```
+
+Remove what finished work left behind, and judge that everything else in the
+workspace's repositories has landed. It inspects the root and each cloned
+governed repository, once per Git common directory, and the docker resources of
+the workspace's compose projects on a local engine.
+
+Without `--apply` it writes nothing: no fetch, no network, not even a
+remote-tracking ref. The plan is from the refs last fetched, and its first line
+says so. `--apply` fetches `<remote>` (default `origin`) in each repository
+without pruning, reads the live branch tips with `git ls-remote --heads`, removes
+what is proven finished, then inspects again so the report and the exit code
+describe what is left. When the fetch or the listing fails, every git item of
+that repository is `blocked` and nothing in it is removed; docker still runs.
+
+Landed means an ancestor of `<remote>/<branch the repository ships from>`, the
+same branch [`vat ship`](#vat-ship) judges against. A squash-merged or rebased
+branch has not landed.
+
+| Flag | Effect |
+| --- | --- |
+| `--apply` | fetch, then remove landed linked worktrees, landed local branches and their remote counterparts, and the containers, networks and images of compose projects wholly inside the workspace |
+| `--data` | with `--apply`, also remove ignored files inside removed worktrees and the projects' volumes. **This is not recoverable.** |
+| `--remote <name>` | the remote whose branches count as landed |
+
+What it removes, each only when every condition holds:
+
+- **A linked worktree**: not the main worktree, the root, a governed repository's
+  path, or the directory the command runs in; not locked; its HEAD (branch or
+  detached) has landed; `git status --untracked-files=all
+  --ignore-submodules=none` is empty; no operation in progress. One holding
+  ignored files is `held` without `--data`; the report gives their count, never
+  their names. Removed with `git worktree remove <path>`, never `--force`.
+- **A local branch**: not protected, not checked out in a worktree that stays,
+  and landed. Strictly behind the target, it goes. Level with the target, it
+  goes only when its reflog shows it moved or its upstream is `<remote>/<same
+  name>`; otherwise it is `retained`, because it may be new. Deleted with
+  `git update-ref -d refs/heads/<name> <tip>`, which refuses if it moved.
+- **Its remote counterpart**: only when its configured upstream is
+  `<remote>/<same name>`, the live tip equals the local tip, and the remote has
+  exactly one push URL equal to its fetch URL. Deleted first, with
+  `git push --force-with-lease=refs/heads/<name>:<tip> <remote> :refs/heads/<name>`,
+  so the server refuses if a teammate pushed. When it cannot be deleted for any
+  reason, the local branch stays and both are `blocked`.
+- **Docker**: a compose project is in scope when one of its containers has a
+  working directory at or below the root or a registered linked worktree, and no
+  container of that project name has one outside. Containers are stopped, then
+  removed; networks and images go unless an outside container uses them. Volumes
+  carrying the project's label, and anonymous volumes only its containers
+  mounted, go only with `--data`. Each is re-inspected by ID before acting; no
+  force flag, no prune.
+
+Protected branches, never removed locally or remotely: the landing target, the
+branch `refs/remotes/<remote>/HEAD` points at, the workspace default branch,
+`main`, `master`, `dev`, `develop`, `staging`, `production`, `release`,
+`release/*`, and every value of the repeatable local git config key
+`vat.cleanKeepBranch`, a `path.Match` glob on the full branch name
+(`git config --add vat.cleanKeepBranch 'spike/*'`). A malformed pattern blocks
+the repository's branch items.
+
+Never removed: the main worktree and its current branch, an unpushed commit, an
+unmerged branch, a stash, a dirty tree, a locked or missing worktree (never
+`git worktree prune`), a remote branch with no local branch (counted under
+coverage), and any docker resource on a remote engine or that cannot be placed
+inside the workspace. A missing docker binary or an engine that does not answer
+is one coverage line, never a claim that nothing is there.
+
+What the judgement does not cover: tags, reflog-only commits, submodules,
+repositories the workspace does not govern, and the rest of the machine.
+
+| State | Meaning |
+| --- | --- |
+| `removable` | the plan would remove it |
+| `removed` | `--apply` removed it |
+| `held` | data that needs `--data` |
+| `retained` | kept on purpose; not a failure |
+| `unlanded` | work that has not landed |
+| `blocked` | could not be proven, or the remote refused |
+| `failed` | a removal errored |
+
+It exits `0` only when no item is `removable`, `held`, `unlanded`, `blocked` or
+`failed`, and `1` otherwise. Every item is reported in one run.
+
+```console
+$ vat clean
+Plan from the refs last fetched; nothing was changed. --apply fetches first, then removes.
+api
+WARN  branch topic              removable: landed on origin/main
+WARN  remote-branch origin/topic  removable: level with the local branch, which landed
+FAIL  branch wip                unlanded: not on origin/main; a squash or rebase does not count
+SKIP  coverage                  docker: not installed, so no container was inspected
+2 removable, 0 removed, 0 held, 0 retained, 1 unlanded, 0 blocked, 0 failed
+```
+
+Under `--json` the result is `{"items": [...], "coverage": [...]}`, both arrays
+always present. Each item has `kind` (`worktree`, `branch`, `remote-branch`,
+`stash`, `commits`, `tree`, `container`, `network`, `image`, `volume`),
+`repository` (`.` for the root, empty for docker), `name`, `state` and
+`reason`.
+
 ## vat exec
 
 ```
