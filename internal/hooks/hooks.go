@@ -155,8 +155,9 @@ func holdsSnippet(content []byte) bool {
 // hooksLocation says where the root's hooks run from, and whether that is the
 // clone's own private directory.
 type hooksLocation struct {
-	dir     string
-	private bool
+	dir        string
+	private    bool
+	configured bool // core.hooksPath is set at some scope
 }
 
 func locateHooks(ctx context.Context, root string) (hooksLocation, error) {
@@ -166,7 +167,7 @@ func locateHooks(ctx context.Context, root string) (hooksLocation, error) {
 	}
 	if set {
 		dir, err := gitx.HooksDir(ctx, root)
-		return hooksLocation{dir: dir}, err
+		return hooksLocation{dir: dir, configured: true}, err
 	}
 	common, err := gitx.CommonDir(ctx, root)
 	if err != nil {
@@ -181,19 +182,18 @@ func locateHooks(ctx context.Context, root string) (hooksLocation, error) {
 // resolved, lies inside the repository's common directory. A hooks directory
 // linked to a tracked or shared one is external even though core.hooksPath is
 // unset: writing there would publish the hook to every clone that shares it.
+// A directory whose links cannot be resolved, such as a link to a path that
+// does not exist, cannot be shown to be private either, so it is external.
 func insideCommonDir(common, dir string) (bool, error) {
 	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
 		return true, nil
 	}
-	resolved, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		return false, err
-	}
+	resolved, resolveErr := filepath.EvalSymlinks(dir)
 	resolvedCommon, err := filepath.EvalSymlinks(common)
 	if err != nil {
 		return false, err
 	}
-	return within(resolvedCommon, resolved), nil
+	return resolveErr == nil && within(resolvedCommon, resolved), nil
 }
 
 // within compares by path segment, so a sibling named common-other is not
@@ -269,13 +269,22 @@ func installPostMerge(ctx context.Context, report *Report, root string) {
 		return
 	}
 	if !location.private {
-		if hook.regular && holdsSnippet(hook.content) {
+		holds := hook.regular && holdsSnippet(hook.content)
+		switch {
+		case holds && location.configured:
 			report.add(".", HookName, LevelOK, "core.hooksPath is set and its post-merge already holds the vat block")
-			return
+		case holds:
+			report.add(".", HookName, LevelOK,
+				"the hooks directory "+location.dir+" is not this clone's own, and its post-merge already holds the vat block")
+		case location.configured:
+			report.Snippet = Snippet
+			report.add(".", HookName, LevelInfo,
+				"core.hooksPath points at "+location.dir+"; vat writes nothing there. Add the block below to its post-merge")
+		default:
+			report.Snippet = Snippet
+			report.add(".", HookName, LevelInfo,
+				"the hooks directory "+location.dir+" is not this clone's own; vat writes nothing there. Add the block below to its post-merge")
 		}
-		report.Snippet = Snippet
-		report.add(".", HookName, LevelInfo,
-			"core.hooksPath points at "+location.dir+"; vat writes nothing there. Add the block below to its post-merge")
 		return
 	}
 	switch {

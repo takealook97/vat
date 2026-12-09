@@ -400,8 +400,10 @@ them.
 endings, into the clone's private hooks directory under the Git common
 directory. That directory is the clone's own only when `core.hooksPath` is
 unset and the directory, with its symbolic links resolved, lies inside the Git
-common directory; a hooks directory linked to a tracked or shared one is
-treated like any other. It writes the hook only when none is there; a hook
+common directory; a hooks directory linked to a tracked or shared one, or
+linked to a path that does not exist, is treated like any other. Its message
+says the hooks directory is not the clone's own and does not name
+`core.hooksPath` when that key is unset. It writes the hook only when none is there; a hook
 byte-identical to one vat wrote is left as it is, and any other hook is never
 touched: the block to add by hand is printed instead. A `post-merge` that is not
 a regular file (a symbolic link, even a dangling one, a named pipe, a device or

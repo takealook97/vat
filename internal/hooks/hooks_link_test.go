@@ -126,3 +126,52 @@ func TestALinkedPostMergeIsNeverVats(t *testing.T) {
 		})
 	}
 }
+
+func TestAHooksDirectoryThatCannotBeResolvedIsExternal(t *testing.T) {
+	ctx := context.Background()
+	dir := newRepo(t)
+	missing := filepath.Join(filepath.Dir(dir), filepath.Base(dir)+"-missing-hooks")
+	linkHooksDir(t, dir, missing)
+
+	report, err := Install(ctx, Options{Root: dir})
+
+	if err != nil || report.Snippet == "" {
+		t.Fatalf("install: %v %s", err, levels(report))
+	}
+	if _, err := os.Lstat(missing); err == nil {
+		t.Error("install created the directory a dangling link names")
+	}
+	for _, item := range report.Items {
+		if item.Subject == HookName && strings.Contains(item.Detail, "core.hooksPath") {
+			t.Errorf("the message blames core.hooksPath, which is unset: %q", item.Detail)
+		}
+	}
+}
+
+func TestTheMessageForALinkedHooksDirectoryDoesNotBlameAnUnsetKey(t *testing.T) {
+	ctx := context.Background()
+	dir := newRepo(t)
+	shared := filepath.Join(t.TempDir(), "shared-hooks")
+	writeFile(t, filepath.Join(shared, "placeholder"), "")
+	linkHooksDir(t, dir, shared)
+
+	report, err := Install(ctx, Options{Root: dir})
+
+	if err != nil || report.Snippet == "" {
+		t.Fatalf("install: %v %s", err, levels(report))
+	}
+	for _, item := range report.Items {
+		if item.Subject == HookName && strings.Contains(item.Detail, "core.hooksPath") {
+			t.Errorf("the message blames core.hooksPath, which is unset: %q", item.Detail)
+		}
+	}
+	writeFile(t, filepath.Join(shared, HookName), Body)
+	if report, err = Install(ctx, Options{Root: dir}); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range report.Items {
+		if item.Subject == HookName && strings.Contains(item.Detail, "core.hooksPath") {
+			t.Errorf("the message blames core.hooksPath, which is unset: %q", item.Detail)
+		}
+	}
+}
