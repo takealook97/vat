@@ -148,3 +148,42 @@ func TestASingleBranchCloneAndAPullRequestRefspecStillWork(t *testing.T) {
 		t.Errorf("topic = %s: %+v", got, report)
 	}
 }
+
+func TestReplacementObjectsDoNotMakeWorkLookLanded(t *testing.T) {
+	f := newFixture(t)
+	topic := f.topic("topic")
+	head := git(t, f.root, "rev-parse", "main")
+	fake := git(t, f.root, "commit-tree", head+"^{tree}", "-p", topic, "-m", "replacement")
+	git(t, f.root, "replace", head, fake)
+
+	for _, opts := range []clean.Options{{}, {Apply: true}} {
+		if got := state(f.run(opts, nil), clean.KindBranch, "topic"); got != clean.StateUnlanded {
+			t.Errorf("apply=%v: topic = %s", opts.Apply, got)
+		}
+	}
+	if !hasRef(f.root, "refs/heads/topic") {
+		t.Error("topic was removed through a replaced history")
+	}
+}
+
+func TestAGraftsFileBlocksTheRepository(t *testing.T) {
+	f := newFixture(t)
+	f.topic("topic")
+	f.land("topic")
+	grafts := filepath.Join(f.root, ".git", "info", "grafts")
+	if err := os.MkdirAll(filepath.Dir(grafts), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(grafts, []byte(git(t, f.root, "rev-list", "--parents", "-n", "1", "main")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	report := f.run(clean.Options{Apply: true}, nil)
+
+	if got := item(report, clean.KindBranch, "topic"); got.State != clean.StateBlocked || !strings.Contains(got.Reason, "grafts") {
+		t.Errorf("topic: %+v", got)
+	}
+	if !hasRef(f.root, "refs/heads/topic") {
+		t.Error("a branch was removed under a grafts file")
+	}
+}

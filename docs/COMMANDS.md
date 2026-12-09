@@ -508,7 +508,10 @@ branch has not landed. The plan reads the cached tracking ref, and a missing one
 is `blocked`. `--apply` instead judges against the commit `git ls-remote --heads`
 reports for that branch in this run: a target the remote no longer has, or whose
 reported commit is not present after the fetch (the remote moved during the run,
-or the refspecs do not cover it), makes the repository's git items `blocked`.
+or the refspecs do not cover it), makes the repository's git items `blocked`. Every
+git command clean runs sets `GIT_NO_REPLACE_OBJECTS=1`, so a local replacement
+object cannot make work look landed; a repository whose common directory has a
+non-empty `info/grafts` file has its git items `blocked`.
 
 | Flag | Effect |
 | --- | --- |

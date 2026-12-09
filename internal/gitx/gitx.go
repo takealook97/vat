@@ -58,10 +58,7 @@ func Run(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd.Dir = dir
 	// Keep git non-interactive: a prompt inside a parallel sync would hang the
 	// whole workspace with no indication of which repository is waiting.
-	cmd.Env = append(ChildEnv(os.Environ()),
-		"GIT_TERMINAL_PROMPT=0",
-		"GIT_OPTIONAL_LOCKS=0",
-	)
+	cmd.Env = commandEnv(ctx)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -71,6 +68,31 @@ func Run(ctx context.Context, dir string, args ...string) (string, error) {
 		}
 	}
 	return strings.TrimSpace(stdout.String()), nil
+}
+
+// commandEnv is the environment of every git command vat runs.
+func commandEnv(ctx context.Context) []string {
+	env := append(ChildEnv(os.Environ()),
+		"GIT_TERMINAL_PROMPT=0",
+		"GIT_OPTIONAL_LOCKS=0",
+	)
+	if ctx.Value(noReplaceObjects{}) != nil {
+		env = append(env, "GIT_NO_REPLACE_OBJECTS=1")
+	}
+	return env
+}
+
+type noReplaceObjects struct{}
+
+// WithoutReplaceObjects returns a context under which every git command
+// ignores refs/replace, so history is read as the objects record it.
+//
+// A local replacement can graft unpublished work under a published commit,
+// and a command that deletes what it judged landed must not be shown that
+// graph. It is opt-in because other commands have always read history the way
+// the user's git shows it.
+func WithoutReplaceObjects(ctx context.Context) context.Context {
+	return context.WithValue(ctx, noReplaceObjects{}, true)
 }
 
 // repositoryLocalVariables are the variables git exports to name one

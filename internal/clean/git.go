@@ -131,6 +131,24 @@ func tracksOnly(spec, remote string) bool {
 	return strings.HasPrefix(dst, prefix) && len(dst) > len(prefix) && !strings.Contains(dst, "..")
 }
 
+// grafted returns why the repository's history cannot be trusted, or "". A
+// grafts file rewrites parents for every reader, and unlike replacement
+// objects no environment variable turns it off.
+func grafted(ctx context.Context, dir string) string {
+	common, err := gitx.CommonDir(ctx, dir)
+	if err != nil {
+		return "could not read the git directory: " + gitx.Redact(err.Error())
+	}
+	info, err := os.Stat(filepath.Join(common, "info", "grafts"))
+	switch {
+	case err == nil && info.Size() > 0:
+		return "a grafts file rewrites its history, so nothing here is judged landed"
+	case err != nil && !errors.Is(err, os.ErrNotExist):
+		return "could not read the grafts file"
+	}
+	return ""
+}
+
 // landing is what work must reach to count as landed.
 type landing struct {
 	// revs are the commits or refs work must be an ancestor of, every one.
@@ -223,6 +241,9 @@ func (p *repoPlan) landingRef(ctx context.Context, opts Options) (landing, strin
 		return landing{}, "no remote named " + remote
 	}
 	if reason := unsafeRefspecs(ctx, p.repo.dir, remote); reason != "" {
+		return landing{}, reason
+	}
+	if reason := grafted(ctx, p.repo.dir); reason != "" {
 		return landing{}, reason
 	}
 	name := remote + "/" + p.repo.target

@@ -19,6 +19,7 @@ import (
 	"sort"
 
 	"github.com/takealook97/vat/internal/dockerx"
+	"github.com/takealook97/vat/internal/gitx"
 	"github.com/takealook97/vat/internal/workspace"
 )
 
@@ -80,7 +81,11 @@ func (r Report) Clean() bool {
 }
 
 // Run judges the workspace and, with Apply, removes what it proved finished.
+//
+// Every git command it runs ignores replacement objects: a local replacement
+// can make unpublished work look like an ancestor of a published commit.
 func Run(ctx context.Context, ws *workspace.Workspace, docker dockerx.Client, opts Options) (Report, error) {
+	ctx = gitx.WithoutReplaceObjects(ctx)
 	if opts.Remote == "" {
 		opts.Remote = "origin"
 	}

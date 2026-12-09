@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/takealook97/vat/internal/gitx"
@@ -55,5 +56,35 @@ func TestRunMarksChildCommandsAsVat(t *testing.T) {
 	}
 	if !seen["PATH=/bin"] || !seen["VAT_ACTIVE=1"] {
 		t.Errorf("env = %v, want PATH kept and VAT_ACTIVE=1 set", env)
+	}
+}
+
+// Only a caller that asks for it stops git from following replacement
+// objects; every other command keeps the environment it always had.
+func TestWithoutReplaceObjectsIsOptInPerContext(t *testing.T) {
+	// Arrange
+	dir := newRepo(t)
+	base := strings.TrimSpace(run(t, dir, "rev-parse", "HEAD"))
+	run(t, dir, "checkout", "--quiet", "-b", "side")
+	if err := os.WriteFile(filepath.Join(dir, "side.md"), []byte("side\n"), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	run(t, dir, "add", "-A")
+	run(t, dir, "commit", "--quiet", "-m", "side")
+	side := strings.TrimSpace(run(t, dir, "rev-parse", "HEAD"))
+	fake := strings.TrimSpace(run(t, dir, "commit-tree", base+"^{tree}", "-p", side, "-m", "replacement"))
+	run(t, dir, "replace", base, fake)
+	ctx := context.Background()
+
+	// Act
+	plain, plainErr := gitx.IsAncestor(ctx, dir, side, base)
+	strict, strictErr := gitx.IsAncestor(gitx.WithoutReplaceObjects(ctx), dir, side, base)
+
+	// Assert
+	if plainErr != nil || !plain {
+		t.Errorf("a plain context no longer follows replacements: %v %v", plain, plainErr)
+	}
+	if strictErr != nil || strict {
+		t.Errorf("WithoutReplaceObjects followed a replacement: %v %v", strict, strictErr)
 	}
 }
