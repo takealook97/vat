@@ -595,12 +595,18 @@ Removed with `git worktree remove <path>`, never `--force`.
   is re-inspected by ID on that reading, and
   the project is placed again from it: one no longer wholly
   inside the workspace, or whose containers can no longer be placed, has its
-  remaining items `blocked` and nothing more of it is removed. Each resource's
+  remaining items `blocked` and nothing more of it is removed. A project with
+  no container left counts as placed only when this run removed every
+  container the plan listed for it, and once one of its containers is
+  `blocked`, every remaining item of the project is `blocked` too, because the
+  project could not be removed completely. Each resource's
   ownership is judged again on what that fresh inventory holds under its key
   (project label, anonymous label, the containers using it): one that no longer
   passes, such as a volume recreated under the same name without the project's
   label or with another project's, is `blocked` because it changed since it
-  was inspected, and is not removed. No force flag,
+  was inspected, and is not removed. An anonymous volume, placed through the
+  containers using it, passes only when this run removed every one of them and
+  no container uses it now. No force flag,
   no prune. The engine is chosen once per run, the inspection after the
   removals included, the way the docker command line chooses it: `DOCKER_CONTEXT` when set, else `DOCKER_HOST`, else the current
   context. Every later docker command names that engine with `--host` and runs

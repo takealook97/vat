@@ -229,14 +229,24 @@ func (p *dockerPlan) apply(ctx context.Context, client dockerx.Client, _ Options
 			out = append(out, item)
 		}
 	}
-	// emptied are projects whose containers this run removed: their placement
-	// is gone because of the run, not because the project moved. removed are
-	// the containers this run removed, by ID.
-	emptied := map[string]bool{}
+	// removed are the containers this run removed, by ID. stopped are
+	// projects one of whose containers was blocked: what is left of them can
+	// no longer be told apart from a project that moved, so it stays.
 	removed := map[string]bool{}
+	stopped := map[string]bool{}
+	planned := plannedContainers(p.actions)
 	for _, action := range p.actions {
+		if stopped[action.project] {
+			out = append(out, withState(action.item, StateBlocked,
+				"its project could not be removed completely, so it was not removed"))
+			continue
+		}
+		emptied := allRemoved(planned[action.project], removed)
 		r, blocked := p.recheck(ctx, client, action, emptied, removed)
 		if blocked != nil {
+			if action.resource.Kind == dockerx.KindContainer && blocked.State == StateBlocked {
+				stopped[action.project] = true
+			}
 			out = append(out, *blocked)
 			continue
 		}
@@ -251,7 +261,6 @@ func (p *dockerPlan) apply(ctx context.Context, client dockerx.Client, _ Options
 			continue
 		}
 		if r.Kind == dockerx.KindContainer {
-			emptied[action.project] = true
 			removed[r.ID] = true
 		}
 		out = append(out, withState(action.item, StateRemoved, action.item.Reason))
@@ -262,7 +271,7 @@ func (p *dockerPlan) apply(ctx context.Context, client dockerx.Client, _ Options
 // recheck reads the inventory and judges one planned resource on it. It
 // returns the item to report instead of removing, or nil when removal may go
 // ahead.
-func (p *dockerPlan) recheck(ctx context.Context, client dockerx.Client, action dockerAction, emptied, removed map[string]bool) (dockerx.Resource, *Item) {
+func (p *dockerPlan) recheck(ctx context.Context, client dockerx.Client, action dockerAction, emptied bool, removed map[string]bool) (dockerx.Resource, *Item) {
 	block := func(state, reason string) (dockerx.Resource, *Item) {
 		item := withState(action.item, state, reason)
 		return dockerx.Resource{}, &item
@@ -274,7 +283,7 @@ func (p *dockerPlan) recheck(ctx context.Context, client dockerx.Client, action 
 	// Placed again from what the engine holds now: a container of the same
 	// project can have appeared outside the workspace since the plan.
 	placed := placeProjects(resources, p.roots)[action.project]
-	if (placed == nil && !emptied[action.project]) || (placed != nil && (!placed.inside || placed.outside)) {
+	if (placed == nil && !emptied) || (placed != nil && (!placed.inside || placed.outside)) {
 		return block(StateBlocked,
 			"its project is no longer wholly inside the workspace, so nothing more of it was removed")
 	}
@@ -301,6 +310,29 @@ func (p *dockerPlan) recheck(ctx context.Context, client dockerx.Client, action 
 		return block(StateBlocked, "a container outside the project began using it")
 	}
 	return r, nil
+}
+
+// plannedContainers lists, per project, the containers the plan removes.
+func plannedContainers(actions []dockerAction) map[string][]string {
+	planned := map[string][]string{}
+	for _, action := range actions {
+		if action.resource.Kind == dockerx.KindContainer {
+			planned[action.project] = append(planned[action.project], action.resource.ID)
+		}
+	}
+	return planned
+}
+
+// allRemoved reports whether this run removed every planned container of a
+// project, and there was at least one. Only then does the run explain why the
+// project has no container left: one removal says nothing of the others.
+func allRemoved(planned []string, removed map[string]bool) bool {
+	for _, id := range planned {
+		if !removed[id] {
+			return false
+		}
+	}
+	return len(planned) > 0
 }
 
 // placedThroughUsers is a volume the plan gave the project only because the
