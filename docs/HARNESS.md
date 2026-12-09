@@ -273,6 +273,8 @@ for example through a Claude Code Stop hook, or as a step immediately after
 The one hook vat installs is a git `post-merge` hook, and only on request:
 `vat hooks install` writes it into the clone's own private hooks directory,
 never into a tracked or global one, and the hook only runs `vat repair`. The
+clone's own directory is the one under the Git common directory, with
+`core.hooksPath` unset and no symbolic link leading it elsewhere. The
 opt-in is local git config, so it covers that clone and its linked worktrees,
 which share one hooks directory and one local config, and no other clone. See
 [`vat hooks`](COMMANDS.md#vat-hooks).

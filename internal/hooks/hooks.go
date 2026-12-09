@@ -168,16 +168,56 @@ func locateHooks(ctx context.Context, root string) (hooksLocation, error) {
 		dir, err := gitx.HooksDir(ctx, root)
 		return hooksLocation{dir: dir}, err
 	}
-	dir, err := privateHooksDir(ctx, root)
-	return hooksLocation{dir: dir, private: true}, err
-}
-
-func privateHooksDir(ctx context.Context, root string) (string, error) {
 	common, err := gitx.CommonDir(ctx, root)
 	if err != nil {
-		return "", err
+		return hooksLocation{}, err
 	}
-	return filepath.Join(common, "hooks"), nil
+	dir := filepath.Join(common, "hooks")
+	private, err := insideCommonDir(common, dir)
+	return hooksLocation{dir: dir, private: private}, err
+}
+
+// insideCommonDir answers whether the hooks directory, with its links
+// resolved, lies inside the repository's common directory. A hooks directory
+// linked to a tracked or shared one is external even though core.hooksPath is
+// unset: writing there would publish the hook to every clone that shares it.
+func insideCommonDir(common, dir string) (bool, error) {
+	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	}
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return false, err
+	}
+	resolvedCommon, err := filepath.EvalSymlinks(common)
+	if err != nil {
+		return false, err
+	}
+	return within(resolvedCommon, resolved), nil
+}
+
+// within compares by path segment, so a sibling named common-other is not
+// inside common.
+func within(parent, child string) bool {
+	rel, err := filepath.Rel(parent, child)
+	if err != nil || filepath.IsAbs(rel) {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// lstatHook reports whether path exists and whether it is a symbolic link,
+// without following it. A link, dangling or not, is never vat's hook: writing
+// or deleting through it would reach a file vat did not create.
+func lstatHook(path string) (exists, link bool, err error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	return true, info.Mode()&fs.ModeSymlink != 0, nil
 }
 
 // Install opts the clone in and installs what it may. Every repository's
@@ -219,8 +259,17 @@ func installPostMerge(ctx context.Context, report *Report, root string) {
 			"core.hooksPath points at "+location.dir+"; vat writes nothing there. Add the block below to its post-merge")
 		return
 	}
+	present, link, err := lstatHook(path)
+	if err != nil {
+		report.add(".", HookName, LevelWarn, err.Error())
+		return
+	}
 	switch {
-	case !exists:
+	case link:
+		report.Snippet = Snippet
+		report.add(".", HookName, LevelInfo,
+			"post-merge is a symbolic link, so vat neither replaces it nor writes through it. Add the block below to the hook it names")
+	case !present:
 		if err := writeHook(path); err != nil {
 			report.add(".", HookName, LevelWarn, err.Error())
 			return
@@ -381,18 +430,32 @@ func Remove(ctx context.Context, opts Options) (Report, error) {
 }
 
 func removePostMerge(ctx context.Context, report *Report, root string) {
-	dir, err := privateHooksDir(ctx, root)
+	location, err := locateHooks(ctx, root)
 	if err != nil {
 		report.add(".", HookName, LevelWarn, err.Error())
 		return
 	}
-	path := filepath.Join(dir, HookName)
-	content, exists, err := fsx.ReadFileIfExists(path)
+	if !location.private {
+		report.add(".", HookName, LevelInfo, "the hooks directory is not this clone's own, so vat removes nothing there")
+		return
+	}
+	path := filepath.Join(location.dir, HookName)
+	present, link, err := lstatHook(path)
+	if err != nil {
+		report.add(".", HookName, LevelWarn, err.Error())
+		return
+	}
+	var content []byte
+	if present && !link {
+		content, err = os.ReadFile(path)
+	}
 	switch {
 	case err != nil:
 		report.add(".", HookName, LevelWarn, err.Error())
-	case !exists:
+	case !present:
 		report.add(".", HookName, LevelOK, "no private post-merge hook to remove")
+	case link:
+		report.add(".", HookName, LevelWarn, "post-merge is a symbolic link vat did not make, so it is left")
 	case !isVatBody(content):
 		report.add(".", HookName, LevelWarn, "edited since vat wrote it, so it is left; remove the vat block by hand")
 	default:
