@@ -20,6 +20,10 @@ that opens a workspace, `vat doctor` included, for the same reason a manifest
 written against a newer schema is refused: a diagnosis produced by rules the
 file does not use is not a diagnosis.
 
+The one exception is [`vat repair`](#vat-repair) under a vat newer than the
+range admits: it may widen the range to adopt the running version, and writes
+nothing when it may not. The refusal every other command gives says so.
+
 ## Global flags
 
 | Flag | Effect |
@@ -288,6 +292,87 @@ credential from `.git/config` would also break the next push for anyone relying
 on it. Both findings report and hand you the command.
 
 `--offline` skips the rules that resolve a git revision.
+
+---
+
+## vat repair
+
+```
+vat repair [--check] [--keep-requires]
+```
+
+Run every repair that needs no judgement, so the diagnosis commands can stay
+read-only. The steps, in this order:
+
+| Step | What it writes |
+| --- | --- |
+| `requires` | widens the upper bound of `requires.vat` to adopt this vat's minor line ([SPEC 4.4](SPEC.md#44-requiring-a-version-of-the-tool)) |
+| `brain-expiry` | what `vat brain sweep --apply` writes |
+| `brain-archive` | what `vat brain archive --apply` moves |
+| `gitignore` | the managed `.gitignore` region |
+| `harness` | the generated regions, `CLAUDE.md`, and runtime adapters `vat lint --fix` renders |
+| `brain-projections` | the projections `vat brain build` regenerates, from the records as the steps above left them |
+
+Each step writes only when the bytes differ, so a second run right after a
+first changes no file. A failed step is reported with the others, and the steps
+that do not depend on it still run. The brain steps run only when the workspace
+has a brain, and are skipped with one error when its schema marker is newer than
+this build reads.
+
+`requires.vat` is widened only from `>=A <B`, only when `B` is the first
+version of the running minor line, and only its upper bound: a 0.9 release turns
+`>=0.8.0 <0.9.0` into `>=0.8.0 <0.10.0` and leaves every other byte of
+`vat.yaml` alone. A workspace with no `requires` gains none. This is the one
+command a vat past the range may run. When it may not widen, because the range
+has another form, admits an older line, `--keep-requires` was given, or the
+running version is not a release, it writes nothing in any step, says why in
+one line, and exits `1`.
+
+`--check` writes nothing, creates no lock file and no `.vat/` directory, and
+lists what each step would change. When a brain record would change, the
+projection step reports one entry saying the projections are rebuilt after
+them.
+
+After the steps, the findings `vat lint` and `vat brain check` still report are
+counted per rule. These need a person; repair does not act on them.
+
+Repair never stages, commits, pushes, changes a branch, or touches a remote.
+After a run that changed files it prints one line per repository on stderr,
+under `--quiet` too and never under `--json`:
+
+```console
+$ vat repair
+OK    brain-expiry              changed brain/decisions/D-0001-old.md
+OK    brain-archive             changed brain/archive/gaps/G-0001-done.md, brain/gaps/G-0001-done.md
+OK    gitignore                 changed .gitignore
+OK    harness                   changed AGENTS.md, CLAUDE.md
+OK    brain-projections         changed brain/CURRENT.md, brain/graph.json
+INFO  findings                  still reported, needing a person: brain/claim-owner (1), repo/remote-missing (1)
+repair: changed 5 file(s) in brain; review and commit them
+repair: changed 3 file(s) in .; review and commit them
+```
+
+`--check` prints `WARN` and `would change` for the same lines. With nothing to
+do, it prints `OK    repair  nothing to repair`.
+
+Under `--json` the result is one object. Every array is present, empty rather
+than null; paths are workspace-relative with forward slashes; steps and rules
+keep the order above.
+
+```json
+{
+  "steps": [
+    {"name": "requires", "pending": [], "changed": [], "skipped": [], "errors": []}
+  ],
+  "findings": [{"rule": "repo/remote-missing", "count": 1}]
+}
+```
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | every step succeeded, whatever the findings hold; under `--check`, nothing is pending |
+| 1 | a step failed, the range may not be widened, or under `--check` a step has work |
+| 2 | the invocation was wrong |
 
 ---
 

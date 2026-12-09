@@ -132,6 +132,9 @@ asked to change, however good it otherwise is.
    arguments; `WithRepo` and `WithParticipant` are the pattern to follow.
 8. **Dependencies stay near zero.** The current count is one. Adding a second
    needs a strong argument in the pull request.
+9. **A new rule does not turn old records red.** A rule added in a release does
+   not report an error on records written before it. It enters as a warning for
+   one minor version, or it ships with a `vat repair` step that satisfies it.
 
 ## Package layout
 

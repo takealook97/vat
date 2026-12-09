@@ -149,6 +149,7 @@ re-checked instead of letting it pass as current forever.`,
 			syncCommand(),
 			doctorCommand(),
 			lintCommand(),
+			repairCommand(),
 			repoCommand(),
 			harnessCommand(),
 			brainCommand(),
@@ -312,9 +313,9 @@ func dispatch(ctx context.Context, env *Env, command *Command, args []string, pa
 		env.Printer.Errorf("%v", err)
 		// Naming the upgrade here would name the one action that cannot help:
 		// this vat is already past the range, and every newer one is further
-		// from it.
-		env.Printer.ErrorHint(
-			"Widen `requires.vat` in vat.yaml to admit this version, or install the one it names.")
+		// from it. Repair is the one command that may run here, and adopting
+		// the running version is what it does.
+		env.Printer.ErrorHint("run vat repair to adopt this version; it widens `requires.vat` in vat.yaml, or install the vat it names")
 		return ExitFindings
 	case errors.Is(err, manifest.ErrToolTooOld):
 		env.Printer.Errorf("%v", err)

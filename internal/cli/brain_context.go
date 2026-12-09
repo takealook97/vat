@@ -6,6 +6,7 @@ import (
 
 	"github.com/takealook97/vat/internal/brain"
 	"github.com/takealook97/vat/internal/fsx"
+	"github.com/takealook97/vat/internal/lint"
 	"github.com/takealook97/vat/internal/manifest"
 	"github.com/takealook97/vat/internal/workspace"
 )
@@ -232,12 +233,8 @@ func refuseStandalone(operation string) error {
 		operation, manifest.FileName)
 }
 
+// brainPolicy is lint's, so `vat repair` transitions records under exactly the
+// policy these commands do.
 func brainPolicy(ws *workspace.Workspace) brain.CheckPolicy {
-	return brain.CheckPolicy{
-		StaleAfterDays: ws.Manifest.Policy.Brain.StaleAfterDays,
-		ReviewSLADays:  ws.Manifest.Policy.Brain.ReviewSLADays,
-		PromotionGate:  ws.Manifest.Policy.Gates.BrainPromote,
-
-		RequireExternalEvidence: ws.Manifest.Policy.Brain.RequireExternalEvidence,
-	}
+	return lint.BrainPolicy(ws)
 }

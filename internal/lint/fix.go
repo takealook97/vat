@@ -26,13 +26,11 @@ type FixResult struct {
 func Fix(ws *workspace.Workspace, _ time.Time) (FixResult, error) {
 	var result FixResult
 
-	changed, err := ws.SyncGitignore(ws.Manifest)
+	changed, err := FixGitignore(ws)
 	if err != nil {
 		return result, err
 	}
-	if changed {
-		result.Changed = append(result.Changed, ".gitignore")
-	}
+	result.Changed = append(result.Changed, changed...)
 
 	rendered, err := RenderHarness(ws)
 	if err != nil {
@@ -40,43 +38,154 @@ func Fix(ws *workspace.Workspace, _ time.Time) (FixResult, error) {
 	}
 	result.Changed = append(result.Changed, rendered...)
 
-	if root, ok := ws.BrainPath(); ok && brain.IsBrain(root) {
-		store, err := brain.Load(root)
-		if err != nil {
-			return result, err
-		}
-		build, err := brain.Build(store, brain.CheckPolicy{StaleAfterDays: ws.Manifest.Policy.Brain.StaleAfterDays})
-		if err != nil {
-			return result, err
-		}
-		for _, name := range build.Changed {
-			result.Changed = append(result.Changed, ws.Rel(filepath.Join(root, name)))
-		}
+	built, err := BuildBrainProjections(ws)
+	if err != nil {
+		return result, err
 	}
+	result.Changed = append(result.Changed, built...)
 	return result, nil
 }
 
-// RenderHarness writes the workspace and per-repository generated regions and
-// every runtime adapter, returning the workspace-relative paths that changed.
-func RenderHarness(ws *workspace.Workspace) ([]string, error) {
-	var changed []string
+// The functions below are each one repair, in a form both `vat lint --fix` and
+// `vat repair` call. Two copies of "what a repair writes" would drift, and the
+// two commands would then each undo what the other wrote.
 
-	rootPath := ws.Path("AGENTS.md")
-	updated, err := applyRegion(rootPath, harness.RenderWorkspace(ws.Manifest), workspaceHarnessPreamble(ws))
+// gitignoreFile is the workspace-relative path the gitignore repair owns.
+const gitignoreFile = ".gitignore"
+
+// PlanGitignore returns the paths FixGitignore would change. It writes nothing.
+func PlanGitignore(ws *workspace.Workspace) ([]string, error) {
+	current, _, err := fsx.ReadFileIfExists(ws.GitignorePath())
 	if err != nil {
 		return nil, err
 	}
-	if updated {
-		changed = append(changed, "AGENTS.md")
+	next := workspace.ApplyGitignoreRegion(string(current), workspace.RenderGitignoreRegion(ws.Manifest))
+	if fsx.NormaliseNewlines(next) == fsx.NormaliseNewlines(string(current)) {
+		return []string{}, nil
+	}
+	return []string{gitignoreFile}, nil
+}
+
+// FixGitignore rewrites the managed .gitignore region and returns the paths it
+// changed.
+func FixGitignore(ws *workspace.Workspace) ([]string, error) {
+	changed, err := ws.SyncGitignore(ws.Manifest)
+	if err != nil || !changed {
+		return []string{}, err
+	}
+	return []string{gitignoreFile}, nil
+}
+
+// BrainPolicy is the policy the brain commands judge and transition records
+// with, derived from the manifest.
+func BrainPolicy(ws *workspace.Workspace) brain.CheckPolicy {
+	return brain.CheckPolicy{
+		StaleAfterDays: ws.Manifest.Policy.Brain.StaleAfterDays,
+		ReviewSLADays:  ws.Manifest.Policy.Brain.ReviewSLADays,
+		PromotionGate:  ws.Manifest.Policy.Gates.BrainPromote,
+
+		RequireExternalEvidence: ws.Manifest.Policy.Brain.RequireExternalEvidence,
+	}
+}
+
+// projectionPolicy is the only part of the policy a projection renders from.
+// It stays exactly what `vat lint` compares drift against, so a build here and
+// a check there never disagree about whether the projections are current.
+func projectionPolicy(ws *workspace.Workspace) brain.CheckPolicy {
+	return brain.CheckPolicy{StaleAfterDays: ws.Manifest.Policy.Brain.StaleAfterDays}
+}
+
+// WorkspaceBrain returns the root of the workspace's initialised brain.
+func WorkspaceBrain(ws *workspace.Workspace) (string, bool) {
+	root, ok := ws.BrainPath()
+	if !ok || !brain.IsBrain(root) {
+		return "", false
+	}
+	return root, true
+}
+
+// BrainSchemaNewer reports, as a sentence, why a brain written against a newer
+// schema than this build reads must not be touched. It is the same test the
+// brain/schema-newer rule makes.
+func BrainSchemaNewer(root string) (string, bool) {
+	declared, ok := brain.DeclaredSchema(root)
+	if !ok || declared <= brain.SchemaVersion {
+		return "", false
+	}
+	return fmt.Sprintf("the brain is written against schema %d and this build understands %d",
+		declared, brain.SchemaVersion), true
+}
+
+// PlanBrainProjections returns the projections BuildBrainProjections would
+// change. It writes nothing.
+func PlanBrainProjections(ws *workspace.Workspace) ([]string, error) {
+	root, ok := WorkspaceBrain(ws)
+	if !ok {
+		return []string{}, nil
+	}
+	store, err := brain.Load(root)
+	if err != nil {
+		return nil, err
+	}
+	drifted, err := brain.Drift(store, projectionPolicy(ws))
+	if err != nil {
+		return nil, err
+	}
+	paths := make([]string, 0, len(drifted))
+	for _, name := range drifted {
+		paths = append(paths, ws.Rel(filepath.Join(root, name)))
+	}
+	return paths, nil
+}
+
+// BuildBrainProjections regenerates the brain's projections from the records
+// on disk and returns the paths it changed.
+func BuildBrainProjections(ws *workspace.Workspace) ([]string, error) {
+	root, ok := WorkspaceBrain(ws)
+	if !ok {
+		return []string{}, nil
+	}
+	store, err := brain.Load(root)
+	if err != nil {
+		return nil, err
+	}
+	build, err := brain.Build(store, projectionPolicy(ws))
+	if err != nil {
+		return nil, err
+	}
+	paths := make([]string, 0, len(build.Changed))
+	for _, name := range build.Changed {
+		paths = append(paths, ws.Rel(filepath.Join(root, name)))
+	}
+	return paths, nil
+}
+
+// regionWrite is one generated region the harness repair would write.
+type regionWrite struct {
+	path, rel, content string
+}
+
+// harnessRegions returns the generated regions and the CLAUDE.md pointer whose
+// files differ from what the manifest renders, without writing any of them.
+func harnessRegions(ws *workspace.Workspace) ([]regionWrite, error) {
+	var writes []regionWrite
+	add := func(path, rel, region, preamble string) error {
+		next, differs, err := planRegion(path, region, preamble)
+		if err != nil || !differs {
+			return err
+		}
+		writes = append(writes, regionWrite{path: path, rel: rel, content: next})
+		return nil
+	}
+
+	if err := add(ws.Path("AGENTS.md"), "AGENTS.md", harness.RenderWorkspace(ws.Manifest), workspaceHarnessPreamble(ws)); err != nil {
+		return nil, err
 	}
 	// Claude Code reads CLAUDE.md; pointing it at the same file keeps one
 	// contract rather than two that drift.
 	claudePath := ws.Path("CLAUDE.md")
 	if !fsx.Exists(claudePath) {
-		if err := fsx.WriteFileAtomic(claudePath, []byte("@AGENTS.md\n"), fsx.DefaultFileMode); err != nil {
-			return nil, err
-		}
-		changed = append(changed, "CLAUDE.md")
+		writes = append(writes, regionWrite{path: claudePath, rel: "CLAUDE.md", content: "@AGENTS.md\n"})
 	}
 
 	for _, repo := range ws.Manifest.Repos {
@@ -92,13 +201,57 @@ func RenderHarness(ws *workspace.Workspace) ([]string, error) {
 			continue
 		}
 		path := filepath.Join(dir, "AGENTS.md")
-		updated, err := applyRegion(path, harness.RenderRepo(ws.Manifest, repo), repoHarnessPreamble(repo.Name))
-		if err != nil {
+		if err := add(path, ws.Rel(path), harness.RenderRepo(ws.Manifest, repo), repoHarnessPreamble(repo.Name)); err != nil {
 			return nil, err
 		}
-		if updated {
-			changed = append(changed, ws.Rel(path))
+	}
+	return writes, nil
+}
+
+// PlanHarness returns the paths RenderHarness would change. It writes nothing.
+func PlanHarness(ws *workspace.Workspace) ([]string, error) {
+	regions, err := harnessRegions(ws)
+	if err != nil {
+		return nil, err
+	}
+	pending := make([]string, 0, len(regions))
+	for _, write := range regions {
+		pending = append(pending, write.rel)
+	}
+	roles, _, err := harness.LoadRoles(ws.Root)
+	if err != nil {
+		return nil, err
+	}
+	adapters, err := harness.AdapterDrift(ws.Root, roles)
+	if err != nil {
+		return nil, err
+	}
+	pending = append(pending, adapters...)
+	skills, _, err := harness.LoadSkills(ws.Root)
+	if err != nil {
+		return nil, err
+	}
+	skillAdapters, err := harness.SkillAdapterDrift(ws.Root, skills)
+	if err != nil {
+		return nil, err
+	}
+	return append(pending, skillAdapters...), nil
+}
+
+// RenderHarness writes the workspace and per-repository generated regions and
+// every runtime adapter, returning the workspace-relative paths that changed.
+func RenderHarness(ws *workspace.Workspace) ([]string, error) {
+	var changed []string
+
+	regions, err := harnessRegions(ws)
+	if err != nil {
+		return nil, err
+	}
+	for _, write := range regions {
+		if err := fsx.WriteFileAtomic(write.path, []byte(write.content), fsx.DefaultFileMode); err != nil {
+			return nil, err
 		}
+		changed = append(changed, write.rel)
 	}
 
 	roles, _, err := harness.LoadRoles(ws.Root)
@@ -123,10 +276,12 @@ func RenderHarness(ws *workspace.Workspace) ([]string, error) {
 	return changed, nil
 }
 
-func applyRegion(path, region, preamble string) (bool, error) {
+// planRegion returns the file a region repair would leave, and whether it
+// differs from the one on disk.
+func planRegion(path, region, preamble string) (string, bool, error) {
 	current, exists, err := fsx.ReadFileIfExists(path)
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
 	base := string(current)
 	if !exists || strings.TrimSpace(base) == "" {
@@ -137,13 +292,7 @@ func applyRegion(path, region, preamble string) (bool, error) {
 	// generated file comes back with CRLF, and an exact match had each run
 	// rewrite all of them — splicing an LF region into a CRLF document and
 	// leaving a file with both.
-	if fsx.NormaliseNewlines(next) == fsx.NormaliseNewlines(string(current)) {
-		return false, nil
-	}
-	if err := fsx.WriteFileAtomic(path, []byte(next), fsx.DefaultFileMode); err != nil {
-		return false, err
-	}
-	return true, nil
+	return next, fsx.NormaliseNewlines(next) != fsx.NormaliseNewlines(string(current)), nil
 }
 
 func workspaceHarnessPreamble(ws *workspace.Workspace) string {

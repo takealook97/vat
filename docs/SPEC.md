@@ -215,6 +215,24 @@ A `git describe` suffix is not a prerelease and **MUST NOT** be read as one:
 everything that release carries, and reading them as candidates for it would
 refuse the build somebody is running from the default branch.
 
+One command is exempt from that refusal, and only in one direction. A tool
+past every upper bound the constraint fails **MAY** run a repair command that
+widens the constraint to admit it, and that command is the only way vat changes
+`requires.vat`. It widens only the two-term form `>=A <B`, only when `B` is the
+first version of the running minor line (so the workspace admitted the line just
+before it), and only the upper bound: `>=0.8.0 <0.9.0` becomes
+`>=0.8.0 <0.10.0` under a 0.9 release. It **MUST NOT** change the lower bound or
+add a constraint to a workspace that declares none, and it **MUST** change no
+byte of the manifest outside that scalar. When it may not widen, because the
+constraint has another form, admits an older line, the person asked to keep it,
+or the running version is not a release, it **MUST** write nothing at all and
+refuse. A tool too old for the constraint is refused by the repair command as
+by every other.
+
+The widened range is a working-tree edit. vat does not stage, commit, or push
+it, so a team that changes its pin only by pull request still reviews the
+change before anyone else's clone sees it.
+
 A tool too old to know this field refuses the manifest outright, because
 unknown keys are rejected. That is the same answer for a worse reason, and it is
 why the field is safe to add to version 1.
