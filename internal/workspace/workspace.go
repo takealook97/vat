@@ -202,6 +202,41 @@ func (w *Workspace) SaveManifest(next manifest.Manifest) error {
 	return nil
 }
 
+// SaveRequires rewrites only the requires.vat scalar of the manifest on disk.
+//
+// SaveManifest re-encodes the whole file, which a reviewer would see as every
+// comment and quote in it changing. This keeps every other byte, and holds the
+// same lock and the same comparison with what was read, so a manifest edited
+// since this command opened it is refused rather than overwritten.
+func (w *Workspace) SaveRequires(next manifest.Requires) error {
+	release, err := lockManifest(w.Root)
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	current, _, err := fsx.ReadFileIfExists(w.ManifestPath())
+	if err != nil {
+		return err
+	}
+	if w.read == nil || !bytes.Equal(current, w.read) {
+		return fmt.Errorf(
+			"%s changed since this command read it; nothing was written. Re-run it", manifest.FileName)
+	}
+	body, err := manifest.RewriteRequires(current, w.Manifest.Requires, next)
+	if err != nil {
+		return err
+	}
+	if bytes.Equal(body, current) {
+		return nil
+	}
+	if err := fsx.WriteFileAtomic(w.ManifestPath(), body, fsx.DefaultFileMode); err != nil {
+		return err
+	}
+	w.Manifest, w.read = manifest.WithRequires(w.Manifest, next), body
+	return nil
+}
+
 // Select resolves a selector against the manifest.
 func (w *Workspace) Select(sel manifest.Selector) ([]manifest.Repo, error) {
 	return w.Manifest.Select(sel)
