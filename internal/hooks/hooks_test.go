@@ -294,3 +294,32 @@ func TestRemoveLeavesAnEditedHook(t *testing.T) {
 		t.Error("an edited hook was removed")
 	}
 }
+
+func TestCheckWarnsWhenAnotherScopeOverridesTheHooksPathVatSet(t *testing.T) {
+	ctx := context.Background()
+	dir := newRepo(t)
+	if _, err := Install(ctx, Options{Root: dir}); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "custom", HookName), Body)
+	runGit(t, dir, "config", "--local", PathSetByKey, PathSetByValue)
+	runGit(t, dir, "config", "--local", "core.hooksPath", TrackedHooksDir)
+	runGit(t, dir, "config", "--local", "extensions.worktreeConfig", "true")
+	runGit(t, dir, "config", "--worktree", "core.hooksPath", "custom")
+
+	report, err := Check(ctx, Options{Root: dir})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	var warned bool
+	for _, item := range report.Items {
+		if item.Subject == "core.hooksPath" && item.Level == LevelWarn &&
+			strings.Contains(item.Detail, "local") && strings.Contains(item.Detail, "custom") {
+			warned = true
+		}
+	}
+	if !warned {
+		t.Errorf("an overridden hooks path passed: %+v", report.Items)
+	}
+}

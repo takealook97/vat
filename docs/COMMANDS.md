@@ -432,7 +432,9 @@ OK    . post-merge              written to this clone's private hooks directory
 line and exits `0`. Otherwise it reports the opt-in, whether the `post-merge`
 hook git will run is present, executable, and holds the block, and each
 repository whose `core.hooksPath` no longer matches what vat set, with a `WARN`
-for each missing piece.
+for each missing piece. A value vat set in the local config that another scope,
+such as a worktree's own config, overrides is a `WARN` too: git runs the hooks
+the effective value names.
 
 ```console
 $ vat hooks check

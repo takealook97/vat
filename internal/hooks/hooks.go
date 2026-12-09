@@ -410,6 +410,18 @@ func checkMarkers(ctx context.Context, report *Report, repositories []Repository
 				fmt.Sprintf("vat set it to .githooks and it is now %q", value))
 			continue
 		}
+		// The local value is the one vat set, but a worktree, command-line or
+		// environment scope can override it, and git obeys the effective one.
+		effective, _, err := gitx.EffectiveConfig(ctx, repo.Dir, hooksPathKey)
+		if err != nil {
+			report.add(repo.Name, hooksPathKey, LevelWarn, err.Error())
+			continue
+		}
+		if effective != value {
+			report.add(repo.Name, hooksPathKey, LevelWarn,
+				fmt.Sprintf("vat set .githooks in the local config, and another scope overrides it with %q", effective))
+			continue
+		}
 		report.add(repo.Name, hooksPathKey, LevelOK, ".githooks, as vat set it")
 	}
 }
