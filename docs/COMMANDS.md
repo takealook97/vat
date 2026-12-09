@@ -442,7 +442,8 @@ that is not a regular file is reported, not read), and each
 repository whose `core.hooksPath` no longer matches what vat set, with a `WARN`
 for each missing piece. A value vat set in the local config that another scope,
 such as a worktree's own config, overrides is a `WARN` too: git runs the hooks
-the effective value names.
+the effective value names. Paths are read and compared byte for byte, so
+`.githooks ` with a trailing space is not `.githooks`.
 
 ```console
 $ vat hooks check

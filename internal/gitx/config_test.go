@@ -93,3 +93,50 @@ func TestConfigFailuresAreErrorsNotAbsence(t *testing.T) {
 		t.Error("hooks dir outside a repository was not an error")
 	}
 }
+
+func TestConfigAndHooksPathAreReturnedByteForByte(t *testing.T) {
+	ctx := context.Background()
+	dir := configRepo(t)
+	for _, value := range []string{" lead", "trail ", "two  spaces ", "line\nbreak"} {
+		if err := SetLocalConfig(ctx, dir, "core.hooksPath", value); err != nil {
+			t.Fatal(err)
+		}
+		if got, set, err := LocalConfig(ctx, dir, "core.hooksPath"); err != nil || !set || got != value {
+			t.Errorf("local %q: got %q %v %v", value, got, set, err)
+		}
+		if got, set, err := EffectiveConfig(ctx, dir, "core.hookspath"); err != nil || !set || got != value {
+			t.Errorf("effective %q: got %q %v %v", value, got, set, err)
+		}
+		if got, err := HooksDir(ctx, dir); err != nil || filepath.Base(got) != value {
+			t.Errorf("hooks dir for %q: got %q %v", value, got, err)
+		}
+	}
+	// The last of several values wins, as it does for `git config --get`.
+	if out, err := exec.Command("git", "-C", dir, "config", "--local", "--add", "vat.many", "first").CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	if out, err := exec.Command("git", "-C", dir, "config", "--local", "--add", "vat.many", "second ").CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	if got, _, err := LocalConfig(ctx, dir, "vat.many"); err != nil || got != "second " {
+		t.Errorf("last value: %q %v", got, err)
+	}
+	if got, set, err := LocalConfig(ctx, dir, "vat.absent"); err != nil || set || got != "" {
+		t.Errorf("absent: %q %v %v", got, set, err)
+	}
+}
+
+func TestCanonicalKeyLowersOnlyTheCaseInsensitiveParts(t *testing.T) {
+	for key, want := range map[string]string{
+		"core.hooksPath":       "core.hookspath",
+		"remote.Origin.URL":    "remote.Origin.url",
+		"vat.hooksPathSetBy":   "vat.hookspathsetby",
+		"nodots":               "nodots",
+		"branch.Feat/X.merge":  "branch.Feat/X.merge",
+		"Section.Sub.Name.Var": "section.Sub.Name.var",
+	} {
+		if got := canonicalKey(key); got != want {
+			t.Errorf("canonicalKey(%q) = %q, want %q", key, got, want)
+		}
+	}
+}

@@ -23,26 +23,16 @@ func exitCode(err error) int {
 	return -1
 }
 
-func configGet(ctx context.Context, dir string, args ...string) (string, bool, error) {
-	out, err := Run(ctx, dir, append([]string{"config"}, args...)...)
-	if err != nil {
-		if exitCode(err) == configKeyMissing {
-			return "", false, nil
-		}
-		return "", false, err
-	}
-	return out, true, nil
-}
-
 // LocalConfig reads key from the repository's own config file only. A value in
-// the global or system file is not this clone's choice and is not returned.
+// the global or system file is not this clone's choice and is not returned. The
+// value is exactly what the file holds, spaces included.
 func LocalConfig(ctx context.Context, dir, key string) (string, bool, error) {
-	return configGet(ctx, dir, "--local", "--get", key)
+	return readConfig(ctx, dir, "--local", key)
 }
 
 // EffectiveConfig reads key as git itself resolves it, from every scope.
 func EffectiveConfig(ctx context.Context, dir, key string) (string, bool, error) {
-	return configGet(ctx, dir, "--get", key)
+	return readConfig(ctx, dir, "", key)
 }
 
 // SetLocalConfig writes key into the repository's own config file.
@@ -64,7 +54,7 @@ func UnsetLocalConfig(ctx context.Context, dir, key string) error {
 // HooksDir returns the absolute directory git runs this repository's hooks
 // from, with core.hooksPath applied wherever it is set.
 func HooksDir(ctx context.Context, dir string) (string, error) {
-	out, err := Run(ctx, dir, "rev-parse", "--git-path", "hooks")
+	out, err := readHooksPath(ctx, dir)
 	if err != nil {
 		return "", err
 	}
