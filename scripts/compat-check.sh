@@ -32,6 +32,11 @@ set -euo pipefail
 #     (decision D5, item C5). The comparison requires every key and value of
 #     the reference row to be present and equal in the candidate row, and
 #     names no other extra key as acceptable.
+#  3. Older binaries after repair on a workspace with no `requires.vat` range:
+#     a binary older than 0.8.0 may report `brain/generated-drift` on
+#     brain/CURRENT.md and brain/graph.json, because repair rebuilt them in the
+#     current format and no range names that binary (decision D1, revision 5).
+#     Each such line is printed as `expect`; any other new error still fails.
 PERMITTED_JSON_KEYS="workspace_default_branch effective_branch"
 
 DEFAULT_VERSIONS="v0.6.5 v0.7.0 v0.8.0 v0.8.2"
@@ -196,12 +201,15 @@ printf '[user]\n\tname = Compat Fixture\n\temail = fixture@example.invalid\n[ini
 
 # Everything that runs vat or git against a fixture goes through sb, so none of
 # the person's configuration leaks in and nothing is written outside TMP. The
-# docker host points at a socket that does not exist: a command that looks for
-# containers finds no engine and never reaches a real one.
+# docker host points at a socket that does not exist, and no docker context or
+# configuration directory is inherited: vat clean follows DOCKER_CONTEXT before
+# DOCKER_HOST, so a command that looks for containers finds no engine and never
+# reaches a real one.
 sb() {
   env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR \
     -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL -u GIT_AUTHOR_DATE \
     -u GIT_COMMITTER_NAME -u GIT_COMMITTER_EMAIL -u GIT_COMMITTER_DATE \
+    -u DOCKER_CONTEXT -u DOCKER_CONFIG \
     HOME="$SB_HOME" XDG_CONFIG_HOME="$SB_HOME/.config" \
     GIT_CONFIG_GLOBAL="$SB_GITCONFIG" GIT_CONFIG_NOSYSTEM=1 \
     GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 NO_COLOR=1 \
@@ -781,10 +789,22 @@ check_old_binaries() {
     reads "$BIN_DIR/vat-$tag" "$repaired" "$after_key"
     admits=1
     if [ -n "$constraint" ] && ! version_admits "$constraint" "$tag"; then admits=0; fi
+    # Permitted difference 3 (decision D1, revision 5): with no range, nothing
+    # names an older binary, and repair rebuilds the brain projections in the
+    # candidate's format as `vat brain build` does. A binary that predates the
+    # 0.8.0 projection format then reports drift on them; that, and only that,
+    # is expected, and it is printed rather than passed silently.
+    drift=""
+    if [ -z "$constraint" ] && version_admits "<0.8.0" "$tag"; then drift=1; fi
     bad=""
     for name in $READ_NAMES; do
+      rm -f "$OUT/$after_key/$name.expected" 2>/dev/null || true
       if [ "$admits" -eq 1 ]; then
-        bad="$bad$(old_after_problem "$name" "$OUT/$before_key" "$OUT/$after_key")"
+        bad="$bad$(old_after_problem "$name" "$OUT/$before_key" "$OUT/$after_key" "$drift")"
+        if [ -s "$OUT/$after_key/$name.expected" ]; then
+          note "expect $label: $tag $name reports brain/generated-drift on the projections after repair; no requires.vat range names $tag, which predates the 0.8.0 projection format:"
+          sed 's/^/     output: /' "$OUT/$after_key/$name.expected"
+        fi
       else
         bad="$bad$(old_refused_problem "$name" "$OUT/$before_key" "$OUT/$after_key" "$old" "$new")"
       fi
@@ -811,22 +831,34 @@ error_total() {
     awk '{ total += $1 } END { print total + 0 }'
 }
 
-# old_after_problem NAME BEFORE AFTER prints a line for a new failure.
+# old_after_problem NAME BEFORE AFTER [DRIFT] prints a line for a new failure.
+# With DRIFT set, a new brain/generated-drift line on CURRENT.md or graph.json
+# is written to AFTER/NAME.expected instead, and the exit 1 and error count it
+# accounts for are not a failure. Any other new error line still is.
 old_after_problem() {
-  local name=$1 before=$2 after=$3 code_before code_after new_lines count_before count_after
+  local name=$1 before=$2 after=$3 drift=${4:-} code_before code_after new_lines expected="" count_before count_after
   code_before=$(cat "$before/$name.code")
   code_after=$(cat "$after/$name.code")
-  if [ "$code_after" -ne 0 ] && [ "$code_after" != "$code_before" ]; then
-    printf '\n%s: exit %s after repair, %s before' "$name" "$code_after" "$code_before"
-  fi
   error_lines "$before/$name.out" "$before/$name.err" >"$after/$name.before-errors"
   new_lines=$(error_lines "$after/$name.out" "$after/$name.err" |
     grep -F -x -v -f "$after/$name.before-errors" || true)
+  if [ -n "$drift" ] && [ -n "$new_lines" ]; then
+    expected=$(printf '%s\n' "$new_lines" | grep -E 'brain/generated-drift.*(CURRENT\.md|graph\.json)' || true)
+    new_lines=$(printf '%s\n' "$new_lines" | grep -v -E 'brain/generated-drift.*(CURRENT\.md|graph\.json)' || true)
+    [ -z "$expected" ] || printf '%s\n' "$expected" >"$after/$name.expected"
+  fi
+  if [ "$code_after" -ne 0 ] && [ "$code_after" != "$code_before" ] &&
+    ! { [ -n "$expected" ] && [ -z "$new_lines" ] && [ "$code_after" -eq 1 ]; }; then
+    printf '\n%s: exit %s after repair, %s before' "$name" "$code_after" "$code_before"
+  fi
   if [ -n "$new_lines" ]; then
     printf '\n%s: new error line after repair: %s' "$name" "$(printf '%s' "$new_lines" | head -n 3)"
   fi
   count_before=$(error_total "$before/$name.out" "$before/$name.err")
   count_after=$(error_total "$after/$name.out" "$after/$name.err")
+  if [ -n "$expected" ]; then
+    count_after=$((count_after - $(printf '%s\n' "$expected" | wc -l | tr -d ' ')))
+  fi
   if [ "$count_after" -gt "$count_before" ]; then
     printf '\n%s: %s errors reported after repair, %s before' "$name" "$count_after" "$count_before"
   fi
