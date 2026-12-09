@@ -58,7 +58,7 @@ func Run(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd.Dir = dir
 	// Keep git non-interactive: a prompt inside a parallel sync would hang the
 	// whole workspace with no indication of which repository is waiting.
-	cmd.Env = append(os.Environ(),
+	cmd.Env = append(ChildEnv(os.Environ()),
 		"GIT_TERMINAL_PROMPT=0",
 		"GIT_OPTIONAL_LOCKS=0",
 	)
@@ -71,6 +71,36 @@ func Run(ctx context.Context, dir string, args ...string) (string, error) {
 		}
 	}
 	return strings.TrimSpace(stdout.String()), nil
+}
+
+// repositoryLocalVariables are the variables git exports to name one
+// repository. vat always names the repository by directory, so an inherited
+// value can only point a command at the wrong one: inside a git hook, git sets
+// GIT_DIR to the hook's repository and every read would land there.
+var repositoryLocalVariables = map[string]bool{
+	"GIT_DIR":                          true,
+	"GIT_WORK_TREE":                    true,
+	"GIT_INDEX_FILE":                   true,
+	"GIT_COMMON_DIR":                   true,
+	"GIT_OBJECT_DIRECTORY":             true,
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES": true,
+	"GIT_PREFIX":                       true,
+	"GIT_NAMESPACE":                    true,
+}
+
+// ChildEnv returns environ without git's repository-local variables and with
+// VAT_ACTIVE=1, which lets a hook vat installs recognise that vat itself
+// started the git command and not run again. environ is not modified.
+func ChildEnv(environ []string) []string {
+	env := make([]string, 0, len(environ)+1)
+	for _, kv := range environ {
+		name, _, _ := strings.Cut(kv, "=")
+		if repositoryLocalVariables[name] || name == "VAT_ACTIVE" {
+			continue
+		}
+		env = append(env, kv)
+	}
+	return append(env, "VAT_ACTIVE=1")
 }
 
 // AuthorIdentity reads the identity effective in this repository, including
