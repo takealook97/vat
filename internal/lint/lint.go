@@ -533,18 +533,11 @@ func brainGitCommonDir(dir string) string {
 	if err != nil || !sameDirectory(top, dir) {
 		return ""
 	}
-	common, err := gitx.Run(ctx, dir, "rev-parse", "--git-common-dir")
+	common, err := gitx.CommonDir(ctx, dir)
 	if err != nil {
 		return ""
 	}
-	if !filepath.IsAbs(common) {
-		common = filepath.Join(dir, common)
-	}
-	resolved, err := filepath.EvalSymlinks(common)
-	if err != nil {
-		return ""
-	}
-	return resolved
+	return common
 }
 
 // ruleUnreferencedBrain names the rule the walk below reports at each of its
