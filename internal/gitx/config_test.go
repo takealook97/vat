@@ -60,12 +60,12 @@ func TestHooksAndCommonDirectoriesAreAbsolute(t *testing.T) {
 	ctx := context.Background()
 	dir := configRepo(t)
 
-	common, err := GitCommonDir(ctx, dir)
+	common, err := CommonDir(ctx, dir)
 	if err != nil || !filepath.IsAbs(common) || filepath.Base(common) != ".git" {
 		t.Errorf("common dir %q %v", common, err)
 	}
 	hooks, err := HooksDir(ctx, dir)
-	if err != nil || hooks != filepath.Join(common, "hooks") {
+	if err != nil || hooks != filepath.Join(dir, ".git", "hooks") {
 		t.Errorf("hooks dir %q %v", hooks, err)
 	}
 	if err := SetLocalConfig(ctx, dir, "core.hooksPath", "custom"); err != nil {
@@ -86,7 +86,7 @@ func TestConfigFailuresAreErrorsNotAbsence(t *testing.T) {
 	if err := UnsetLocalConfig(ctx, dir, "vat.example"); err == nil {
 		t.Error("unset outside a repository was not an error")
 	}
-	if _, err := GitCommonDir(ctx, dir); err == nil {
+	if _, err := CommonDir(ctx, dir); err == nil {
 		t.Error("common dir outside a repository was not an error")
 	}
 	if _, err := HooksDir(ctx, dir); err == nil {

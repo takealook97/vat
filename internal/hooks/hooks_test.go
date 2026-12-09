@@ -80,6 +80,26 @@ func TestInstallCheckRemoveRoundTrip(t *testing.T) {
 	}
 }
 
+func TestCheckReportsMissingPrivateHookThroughCheckoutSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("creating symlinks may require elevated privileges on Windows")
+	}
+	dir := newRepo(t)
+	runGit(t, dir, "config", "--local", OptInKey, OptInValue)
+	alias := filepath.Join(t.TempDir(), "checkout")
+	if err := os.Symlink(dir, alias); err != nil {
+		t.Fatal(err)
+	}
+	report, err := Check(context.Background(), Options{Root: alias})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "missing from " + filepath.Dir(hookPath(alias)) + "; run vat hooks install"
+	if len(report.Items) != 2 || report.Items[1].Detail != want {
+		t.Fatalf("check through symlink: got %+v, want %q", report.Items, want)
+	}
+}
+
 func TestCheckWarnsForEachBrokenPiece(t *testing.T) {
 	ctx := context.Background()
 	for _, testCase := range []struct {

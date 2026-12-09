@@ -173,7 +173,7 @@ func locateHooks(ctx context.Context, root string) (hooksLocation, error) {
 }
 
 func privateHooksDir(ctx context.Context, root string) (string, error) {
-	common, err := gitx.GitCommonDir(ctx, root)
+	common, err := gitx.CommonDir(ctx, root)
 	if err != nil {
 		return "", err
 	}
@@ -309,7 +309,15 @@ func checkPostMerge(ctx context.Context, report *Report, root string) {
 	path := filepath.Join(location.dir, HookName)
 	info, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		report.add(".", HookName, LevelWarn, "missing from "+location.dir+"; run vat hooks install")
+		displayDir := location.dir
+		if location.private {
+			// Keep the path Git reports in the warning when the checkout was
+			// opened through a symlink.
+			if dir, err := gitx.HooksDir(ctx, root); err == nil {
+				displayDir = dir
+			}
+		}
+		report.add(".", HookName, LevelWarn, "missing from "+displayDir+"; run vat hooks install")
 		return
 	}
 	if err != nil {

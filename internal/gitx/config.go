@@ -61,16 +61,6 @@ func UnsetLocalConfig(ctx context.Context, dir, key string) error {
 	return err
 }
 
-// GitCommonDir returns the absolute directory a clone and all its linked
-// worktrees share: the one that holds the private hooks and the local config.
-func GitCommonDir(ctx context.Context, dir string) (string, error) {
-	out, err := Run(ctx, dir, "rev-parse", "--git-common-dir")
-	if err != nil {
-		return "", err
-	}
-	return absoluteFrom(dir, out), nil
-}
-
 // HooksDir returns the absolute directory git runs this repository's hooks
 // from, with core.hooksPath applied wherever it is set.
 func HooksDir(ctx context.Context, dir string) (string, error) {
