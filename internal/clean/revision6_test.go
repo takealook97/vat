@@ -117,3 +117,29 @@ func TestApplyInAPartialCloneBlocksBeforeAnyFetch(t *testing.T) {
 		t.Error("a branch was removed on the word of a lookup that could fetch")
 	}
 }
+
+// On a case-insensitive file system git finds `.GIT` when it looks for
+// `.git`, so that marker holds a repository as surely as the lower-case one.
+func TestANestedRepositoryMarkerInAnotherCaseIsStillARepository(t *testing.T) {
+	f := newFixture(t)
+	tree := f.worktree("tree", "", "main")
+	nested := filepath.Join(tree, "data.db", "project")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(t, nested, "init", "--quiet")
+	commit(t, nested, "only-here.txt")
+	if err := os.Rename(filepath.Join(nested, ".git"), filepath.Join(nested, ".GIT")); err != nil {
+		t.Fatal(err)
+	}
+
+	report := f.run(clean.Options{Apply: true, Data: true}, nil)
+
+	if got := item(report, clean.KindWorktree, "../tree"); got.State != clean.StateHeld ||
+		!strings.Contains(got.Reason, "another repository") {
+		t.Errorf("tree: %+v", got)
+	}
+	if _, err := os.Stat(filepath.Join(nested, ".GIT")); err != nil {
+		t.Errorf("the nested repository was deleted: %v", err)
+	}
+}

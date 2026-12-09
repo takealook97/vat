@@ -155,11 +155,26 @@ func HiddenIndexEntries(ctx context.Context, dir string) (int, error) {
 	return count, nil
 }
 
+// holdsRepository reports whether a walked entry is, or directly holds, a
+// `.git` marker. The name is compared ignoring case and the file system is
+// asked as well: on a case-insensitive one git opens `.GIT` when it asks for
+// `.git`, and only the file system knows every spelling it folds together.
+func holdsRepository(path string, d fs.DirEntry) bool {
+	if strings.EqualFold(d.Name(), ".git") {
+		return true
+	}
+	if !d.IsDir() {
+		return false
+	}
+	_, err := os.Lstat(filepath.Join(path, ".git"))
+	return err == nil
+}
+
 // errFound stops a directory walk at the first match.
 var errFound = errors.New("found")
 
 // IgnoredRepository reports whether any ignored path in dir is, or holds at
-// any depth, a `.git` entry: another repository, whose objects may be the
+// any depth, a `.git` entry in any case: another repository, whose objects may be the
 // only copy of its work. Symbolic links are not followed, and the walk stops
 // at the first one.
 func IgnoredRepository(ctx context.Context, dir string) (bool, error) {
@@ -172,11 +187,11 @@ func IgnoredRepository(ctx context.Context, dir string) (bool, error) {
 			continue
 		}
 		root := filepath.Join(dir, filepath.FromSlash(strings.TrimSuffix(entry, "/")))
-		err := filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
+		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
-			if d.Name() == ".git" {
+			if holdsRepository(path, d) {
 				return errFound
 			}
 			return nil

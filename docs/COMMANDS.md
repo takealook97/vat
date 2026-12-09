@@ -541,7 +541,8 @@ What it removes, each only when every condition holds:
   (status cannot see an edit under either, so such a tree is `blocked`; a sparse
   checkout whose skipped paths are absent is unaffected). One holding
   ignored files is `held` without `--data`; the report gives their count, never
-  their names. One whose ignored content holds a `.git` entry at any depth is
+  their names. One whose ignored content holds a `.git` entry at any depth, in any
+  case (`.GIT` too, and whatever the file system resolves as `.git`), is
   `held` with `--data` too: an ignored path holds another repository, and clean
   never deletes one. Right before removal its status, ignored files, index flags and
 HEAD are read again; a HEAD other than the one inspected makes it `blocked`.
