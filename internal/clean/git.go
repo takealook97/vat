@@ -314,9 +314,6 @@ func (p *repoPlan) judgeLinkedTree(
 	case within(opts.WorkingDir, tree.Path):
 		p.add(KindWorktree, name, StateRetained, "this command is running inside it")
 		return false
-	case tree.Locked:
-		p.add(KindWorktree, name, StateRetained, "it is locked")
-		return false
 	}
 	if n, err := gitx.WorkingTreeEntries(ctx, tree.Path); err != nil {
 		p.add(KindWorktree, name, StateBlocked, "could not read status: "+gitx.Redact(err.Error()))
@@ -344,6 +341,12 @@ func (p *repoPlan) judgeLinkedTree(
 	}
 	if !landed {
 		p.add(KindWorktree, name, StateUnlanded, "its HEAD is not on "+target.name)
+		return false
+	}
+	// A lock says keep the directory, not that its work is finished, so it is
+	// judged like any other tree and only then kept. Never unlocked.
+	if tree.Locked {
+		p.add(KindWorktree, name, StateRetained, "it is locked")
 		return false
 	}
 	ignored, err := gitx.IgnoredFiles(ctx, tree.Path)

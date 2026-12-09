@@ -522,7 +522,9 @@ non-empty `info/grafts` file has its git items `blocked`.
 What it removes, each only when every condition holds:
 
 - **A linked worktree**: not the main worktree, the root, a governed repository's
-  path, or the directory the command runs in; not locked; its HEAD (branch or
+  path, or the directory the command runs in; not locked (a locked one is still
+  inspected: unfinished work in it is `unlanded`, and a clean, landed one is
+  `retained`, never unlocked); its HEAD (branch or
   detached) has landed; `git status --untracked-files=all
   --ignore-submodules=none` is empty; no operation in progress; its index
   marks no path assume-unchanged, and no skip-worktree path exists on disk
@@ -561,7 +563,7 @@ the repository's branch items.
 
 Never removed: the main worktree and its current branch, an unpushed commit, an
 unmerged branch, a stash, a dirty tree, a locked or missing worktree (never
-`git worktree prune`), a remote branch with no local branch (counted under
+`git worktree prune`, never `git worktree unlock`), a remote branch with no local branch (counted under
 coverage), and any docker resource on a remote engine or that cannot be placed
 inside the workspace. A missing docker binary or an engine that does not answer
 is one coverage line, never a claim that nothing is there.

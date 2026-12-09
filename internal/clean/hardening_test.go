@@ -210,3 +210,41 @@ func TestAWorktreeWhoseHeadMovedAfterThePlanSurvives(t *testing.T) {
 		t.Errorf("the worktree was removed: %v", err)
 	}
 }
+
+func TestALockedWorktreeIsStillInspected(t *testing.T) {
+	f := newFixture(t)
+	dirty := f.worktree("dirty", "", "main")
+	commit(t, dirty, "mine.txt")
+	if err := os.WriteFile(filepath.Join(dirty, "draft.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, f.root, "worktree", "lock", dirty)
+	unlanded := f.worktree("unlanded", "", "main")
+	commit(t, unlanded, "only-here.txt")
+	git(t, f.root, "worktree", "lock", unlanded)
+
+	report := f.run(clean.Options{Apply: true}, nil)
+
+	for _, name := range []string{"../dirty", "../unlanded"} {
+		if got := state(report, clean.KindWorktree, name); got != clean.StateUnlanded {
+			t.Errorf("%s = %s", name, got)
+		}
+	}
+	if report.Clean() {
+		t.Error("unfinished work in a locked worktree left the report clean")
+	}
+
+	git(t, f.root, "worktree", "unlock", dirty)
+	git(t, f.root, "worktree", "remove", "--force", dirty)
+	git(t, f.root, "worktree", "unlock", unlanded)
+	git(t, f.root, "worktree", "remove", "--force", unlanded)
+	finished := f.worktree("finished", "", "main")
+	git(t, f.root, "worktree", "lock", finished)
+	report = f.run(clean.Options{Apply: true}, nil)
+	if got := item(report, clean.KindWorktree, "../finished"); got.State != clean.StateRetained || got.Reason != "it is locked" {
+		t.Errorf("finished: %+v", got)
+	}
+	if !report.Clean() {
+		t.Errorf("a locked finished worktree failed the run: %+v", report)
+	}
+}
