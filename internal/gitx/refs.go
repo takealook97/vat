@@ -1,0 +1,228 @@
+package gitx
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+// Branch is a local branch with the upstream its configuration names.
+type Branch struct {
+	Name string
+	Tip  string
+	// UpstreamRemote and UpstreamBranch come from branch.<name>.remote and
+	// branch.<name>.merge. Both are empty when no upstream is configured.
+	UpstreamRemote string
+	UpstreamBranch string
+}
+
+// LocalBranches lists every branch under refs/heads with its tip and the
+// upstream read from configuration.
+//
+// The upstream is read rather than inferred from a same-named tracking ref: a
+// local branch and a remote branch can share a name and nothing else.
+func LocalBranches(ctx context.Context, dir string) ([]Branch, error) {
+	out, err := runRaw(ctx, dir, "for-each-ref", "--format=%(refname)%00%(objectname)", "refs/heads")
+	if err != nil {
+		return nil, err
+	}
+	upstreams, err := branchConfig(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	lines := strings.Split(strings.TrimRight(string(out), "\n"), "\n")
+	branches := make([]Branch, 0, len(lines))
+	for _, line := range lines {
+		if line == "" {
+			continue
+		}
+		ref, tip, ok := strings.Cut(line, "\x00")
+		if !ok {
+			return nil, fmt.Errorf("for-each-ref: unexpected line %q", line)
+		}
+		name := strings.TrimPrefix(ref, "refs/heads/")
+		up := upstreams[name]
+		branches = append(branches, Branch{
+			Name: name, Tip: tip,
+			UpstreamRemote: up[0],
+			UpstreamBranch: strings.TrimPrefix(up[1], "refs/heads/"),
+		})
+	}
+	return branches, nil
+}
+
+// branchConfig reads branch.*.remote and branch.*.merge in one call.
+func branchConfig(ctx context.Context, dir string) (map[string][2]string, error) {
+	out, err := runRaw(ctx, dir, "config", "-z", "--get-regexp", `^branch\..*\.(remote|merge)$`)
+	result := map[string][2]string{}
+	if err != nil {
+		if quietNegative(err) {
+			return result, nil
+		}
+		return nil, err
+	}
+	for _, entry := range strings.Split(string(out), "\x00") {
+		if entry == "" {
+			continue
+		}
+		key, value, _ := strings.Cut(entry, "\n")
+		rest := strings.TrimPrefix(key, "branch.")
+		switch {
+		case strings.HasSuffix(rest, ".remote"):
+			name := strings.TrimSuffix(rest, ".remote")
+			current := result[name]
+			current[0] = value
+			result[name] = current
+		case strings.HasSuffix(rest, ".merge"):
+			name := strings.TrimSuffix(rest, ".merge")
+			current := result[name]
+			current[1] = value
+			result[name] = current
+		}
+	}
+	return result, nil
+}
+
+// ReflogCount returns how many reflog entries a local branch has. A branch
+// with no reflog at all is an error, not zero.
+func ReflogCount(ctx context.Context, dir, branch string) (int, error) {
+	out, err := Run(ctx, dir, "reflog", "show", "--format=%H", "refs/heads/"+branch, "--")
+	if err != nil {
+		return 0, err
+	}
+	if out == "" {
+		return 0, nil
+	}
+	return len(strings.Split(out, "\n")), nil
+}
+
+// RemoteHeads asks the remote itself for the tip of every branch it holds.
+// It contacts the network, and writes nothing locally.
+func RemoteHeads(ctx context.Context, dir, remote string) (map[string]string, error) {
+	out, err := Run(ctx, dir, "ls-remote", "--heads", "--", remote)
+	if err != nil {
+		return nil, err
+	}
+	heads := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		if line == "" {
+			continue
+		}
+		tip, ref, ok := strings.Cut(line, "\t")
+		if !ok {
+			return nil, fmt.Errorf("ls-remote: unexpected line %q", line)
+		}
+		heads[strings.TrimPrefix(ref, "refs/heads/")] = tip
+	}
+	return heads, nil
+}
+
+// FetchKeepingRefs fetches one remote without pruning.
+//
+// Unlike Fetch, a branch deleted on the remote keeps its tracking ref: that
+// ref can be the last name this clone has for a commit, and a cleaning command
+// must not be the thing that drops it. --no-prune also overrides fetch.prune.
+func FetchKeepingRefs(ctx context.Context, dir, remote string) error {
+	_, err := Run(ctx, dir, "fetch", "--quiet", "--no-prune", "--", remote)
+	return err
+}
+
+// RemoteDefaultBranch returns the branch refs/remotes/<remote>/HEAD points at,
+// and false when that ref is not set.
+func RemoteDefaultBranch(ctx context.Context, dir, remote string) (string, bool, error) {
+	out, err := Run(ctx, dir, "symbolic-ref", "--quiet", "refs/remotes/"+remote+"/HEAD")
+	if err != nil {
+		if quietNegative(err) {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	return strings.TrimPrefix(out, "refs/remotes/"+remote+"/"), true, nil
+}
+
+// RemoteURLs returns a remote's fetch URL and every URL a push to it reaches.
+func RemoteURLs(ctx context.Context, dir, remote string) (string, []string, error) {
+	fetch, err := Run(ctx, dir, "remote", "get-url", "--", remote)
+	if err != nil {
+		return "", nil, err
+	}
+	out, err := Run(ctx, dir, "remote", "get-url", "--push", "--all", "--", remote)
+	if err != nil {
+		return "", nil, err
+	}
+	var push []string
+	for _, line := range strings.Split(out, "\n") {
+		if line != "" {
+			push = append(push, line)
+		}
+	}
+	return fetch, push, nil
+}
+
+// WorkingTreeEntries counts what `git status` reports in dir, with untracked
+// files listed one by one and submodules never ignored, whatever the user's
+// configuration hides.
+func WorkingTreeEntries(ctx context.Context, dir string) (int, error) {
+	out, err := runRaw(ctx, dir, "status", "--porcelain=v1", "-z",
+		"--untracked-files=all", "--ignore-submodules=none")
+	if err != nil {
+		return 0, err
+	}
+	return countEntries(out, func(entry string) bool {
+		return len(entry) > 3 && entry[2] == ' '
+	}), nil
+}
+
+// IgnoredFiles counts the ignored files in dir. Names are never returned: an
+// ignored file is often a credential, and the count is all a caller needs.
+func IgnoredFiles(ctx context.Context, dir string) (int, error) {
+	out, err := runRaw(ctx, dir, "ls-files", "--others", "--ignored", "--exclude-standard", "-z")
+	if err != nil {
+		return 0, err
+	}
+	return countEntries(out, func(string) bool { return true }), nil
+}
+
+// countEntries counts NUL-terminated entries; a rename in status output
+// carries its source as an extra field, which counts reports as no entry.
+func countEntries(out []byte, isEntry func(string) bool) int {
+	count := 0
+	for _, entry := range strings.Split(string(out), "\x00") {
+		if entry != "" && isEntry(entry) {
+			count++
+		}
+	}
+	return count
+}
+
+// DeleteBranch removes a local branch only if it still points at tip, then
+// drops its branch.<name> configuration.
+//
+// The old-value guard makes git refuse when the branch moved after it was
+// judged, so a commit made in between is never the one deleted.
+func DeleteBranch(ctx context.Context, dir, name, tip string) error {
+	if _, err := Run(ctx, dir, "update-ref", "-d", "refs/heads/"+name, tip); err != nil {
+		return err
+	}
+	_, err := runRaw(ctx, dir, "config", "--get-regexp", "^branch\\."+regexp.QuoteMeta(name)+"\\.")
+	if err != nil {
+		if quietNegative(err) {
+			return nil
+		}
+		return err
+	}
+	_, err = Run(ctx, dir, "config", "--remove-section", "branch."+name)
+	return err
+}
+
+// DeleteRemoteBranch deletes a branch on the remote only if the remote still
+// holds tip there.
+//
+// The lease names the exact commit: the server refuses the deletion when a
+// teammate pushed after the tip was read, which no local check can see.
+func DeleteRemoteBranch(ctx context.Context, dir, remote, name, tip string) error {
+	ref := "refs/heads/" + name
+	_, err := Run(ctx, dir, "push", "--quiet", "--force-with-lease="+ref+":"+tip, "--", remote, ":"+ref)
+	return err
+}
