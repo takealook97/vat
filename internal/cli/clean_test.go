@@ -218,3 +218,45 @@ func TestCleanTextOutputSaysPlanAndCounts(t *testing.T) {
 		t.Errorf("an argument exited %d", code)
 	}
 }
+
+func TestCleanRefusesAWorkspaceOutsideItsVersionRange(t *testing.T) {
+	withoutDocker(t)
+	h := adoptedFixture(t, "api")
+	pushAll(t, h, "api")
+	api := h.path("api")
+	git(t, api, "branch", "behind", "main")
+	requiring(t, h, ">=0.1.0 <0.2.0")
+
+	for _, args := range [][]string{{"clean"}, {"clean", "--apply"}} {
+		code, output := h.runAs("0.9.0", args...)
+		if code != ExitFindings || !strings.Contains(output, "run vat repair") {
+			t.Errorf("%v exited %d:\n%s", args, code, output)
+		}
+	}
+	if !hasRef(api, "refs/heads/behind") {
+		t.Error("a refused run removed a branch")
+	}
+}
+
+func TestCleanRejectsARemoteThatIsNotAPlainName(t *testing.T) {
+	withoutDocker(t)
+	h := adoptedFixture(t, "api")
+	const value = "https://user:hunter2@example.invalid/x.git"
+	for _, bad := range []string{value, "-upload-pack=x", "", "a/b"} {
+		code, output := h.run("clean", "--remote", bad)
+		if code != ExitUsage {
+			t.Errorf("--remote %q exited %d:\n%s", bad, code, output)
+		}
+		if bad != "" && strings.Contains(output, bad) {
+			t.Errorf("the value was repeated:\n%s", output)
+		}
+	}
+	if strings.Contains(fmtRun(h, "clean", "--remote", value), "hunter2") {
+		t.Error("the credential was printed")
+	}
+}
+
+func fmtRun(h *workspaceFixture, args ...string) string {
+	_, output := h.run(args...)
+	return output
+}

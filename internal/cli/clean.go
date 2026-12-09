@@ -3,12 +3,18 @@ package cli
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/takealook97/vat/internal/clean"
 	"github.com/takealook97/vat/internal/dockerx"
 	"github.com/takealook97/vat/internal/ui"
 )
+
+// remoteName is what --remote may be: a plain remote name. A URL, a path or
+// an option-shaped value is refused before anything runs, and never echoed,
+// because a URL can carry a credential.
+var remoteName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 // newDockerClient is replaced in tests, which never reach a real engine.
 var newDockerClient = dockerx.New
@@ -51,13 +57,16 @@ func runClean(ctx context.Context, env *Env, args []string) error {
 	if err := parseFlags(set, args); err != nil {
 		return err
 	}
+	if !remoteName.MatchString(*remote) {
+		return usageErrorf("--remote takes the name of a configured remote")
+	}
 	if set.NArg() > 0 {
 		return usageErrorf("clean takes no arguments")
 	}
 	if *data && !*apply {
 		return usageErrorf("--data needs --apply")
 	}
-	ws, err := env.open()
+	ws, err := env.Workspace()
 	if err != nil {
 		return err
 	}

@@ -561,7 +561,12 @@ repositories the workspace does not govern, and the rest of the machine.
 | `failed` | a removal errored |
 
 It exits `0` only when no item is `removable`, `held`, `unlanded`, `blocked` or
-`failed`, and `1` otherwise. Every item is reported in one run.
+`failed`, and `1` otherwise. Every item is reported in one run. A workspace
+whose `requires.vat` excludes the running version is refused, plan and apply
+alike, exit `1`, with the hint to run `vat repair`. It exits `2` on a usage
+error: an argument, `--data` without `--apply`, or a `--remote` value that is not
+a plain remote name (`^[A-Za-z0-9][A-Za-z0-9._-]*$`); the message never repeats
+the value, which could be a URL carrying a credential.
 
 ```console
 $ vat clean
