@@ -52,6 +52,9 @@ const (
 // ErrNotInstalled means there is no docker executable to ask.
 var ErrNotInstalled = errors.New("docker is not installed")
 
+// errNoEndpoint means a command was asked for before Endpoint chose the engine.
+var errNoEndpoint = errors.New("docker endpoint not resolved; call Endpoint first")
+
 // ErrUnreachable means docker ran but could not answer: the daemon is down,
 // the socket is refused, or the context is broken.
 var ErrUnreachable = errors.New("docker engine did not answer")
@@ -84,15 +87,43 @@ type Client interface {
 }
 
 // New returns a Client that shells out to `docker`.
-func New() Client { return cli{bin: "docker"} }
+func New() Client { return &cli{bin: "docker"} }
 
-type cli struct{ bin string }
+// cli remembers the engine Endpoint chose and names it on every later
+// command, so the engine that was classified is the one acted on.
+type cli struct {
+	bin  string
+	host string
+}
 
-// run executes docker and returns stdout. A missing binary and a failing
-// command are different errors, so a caller can say which one happened.
-func (c cli) run(ctx context.Context, args ...string) ([]byte, error) {
+// selectors are the variables through which the docker command line picks an
+// engine. No child sees them: the engine is passed as --host instead.
+var selectors = map[string]bool{"DOCKER_HOST": true, "DOCKER_CONTEXT": true}
+
+func childEnv() []string {
+	env := gitx.ChildEnv(os.Environ())
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		if name, _, _ := strings.Cut(kv, "="); !selectors[name] {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
+// run executes docker against the chosen engine and returns stdout.
+func (c *cli) run(ctx context.Context, args ...string) ([]byte, error) {
+	if c.host == "" {
+		return nil, errNoEndpoint
+	}
+	return c.exec(ctx, append([]string{"--host", c.host}, args...)...)
+}
+
+// exec executes docker as given. A missing binary and a failing command are
+// different errors, so a caller can say which one happened.
+func (c *cli) exec(ctx context.Context, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, c.bin, args...)
-	cmd.Env = gitx.ChildEnv(os.Environ())
+	cmd.Env = childEnv()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -104,17 +135,35 @@ func (c cli) run(ctx context.Context, args ...string) ([]byte, error) {
 		if len(detail) > 200 {
 			detail = detail[:200]
 		}
-		return nil, fmt.Errorf("%w: docker %s: %s", ErrUnreachable, args[0], gitx.Redact(detail))
+		return nil, fmt.Errorf("%w: docker %s: %s", ErrUnreachable, verb(args), gitx.Redact(detail))
 	}
 	return stdout.Bytes(), nil
 }
 
-// Endpoint reads DOCKER_HOST, and otherwise the current context, the same way
-// the docker command line chooses where to connect.
-func (c cli) Endpoint(ctx context.Context) (Endpoint, error) {
+// verb names a command for an error without the --host value.
+func verb(args []string) string {
+	if len(args) > 2 && args[0] == "--host" {
+		return args[2]
+	}
+	return args[0]
+}
+
+// Endpoint decides the engine once, the way the docker command line does:
+// DOCKER_CONTEXT when set, else DOCKER_HOST, else the current context. Every
+// later command of this client goes to that engine and no other.
+//
+// `docker --help` documents that a context overrides DOCKER_HOST. Reading
+// DOCKER_HOST first would classify one engine while the child, inheriting
+// DOCKER_CONTEXT, acted on another.
+func (c *cli) Endpoint(ctx context.Context) (Endpoint, error) {
 	host := os.Getenv("DOCKER_HOST")
-	if host == "" {
-		out, err := c.run(ctx, "context", "inspect", "--format", "{{json .Endpoints.docker.Host}}")
+	name := os.Getenv("DOCKER_CONTEXT")
+	if name != "" || host == "" {
+		args := []string{"context", "inspect", "--format", "{{json .Endpoints.docker.Host}}"}
+		if name != "" {
+			args = append(args, "--", name)
+		}
+		out, err := c.exec(ctx, args...)
 		if err != nil {
 			return Endpoint{}, err
 		}
@@ -122,6 +171,7 @@ func (c cli) Endpoint(ctx context.Context) (Endpoint, error) {
 			return Endpoint{}, fmt.Errorf("decode docker context: %w", err)
 		}
 	}
+	c.host = host
 	return Endpoint{Host: host, Local: IsLocalHost(host)}, nil
 }
 
@@ -147,13 +197,13 @@ func IsLocalHost(host string) bool {
 }
 
 // Stop stops one container by ID. No timeout override, no kill.
-func (c cli) Stop(ctx context.Context, id string) error {
+func (c *cli) Stop(ctx context.Context, id string) error {
 	_, err := c.run(ctx, "container", "stop", "--", id)
 	return err
 }
 
 // Remove removes one resource by ID, never with a force or volume flag.
-func (c cli) Remove(ctx context.Context, kind, id string) error {
+func (c *cli) Remove(ctx context.Context, kind, id string) error {
 	switch kind {
 	case KindContainer, KindNetwork, KindVolume, KindImage:
 		_, err := c.run(ctx, kind, "rm", "--", id)
@@ -164,7 +214,7 @@ func (c cli) Remove(ctx context.Context, kind, id string) error {
 
 // Inventory lists containers in every state, then networks, volumes and
 // images, linking each to the containers that use it.
-func (c cli) Inventory(ctx context.Context) ([]Resource, error) {
+func (c *cli) Inventory(ctx context.Context) ([]Resource, error) {
 	containers, err := c.containers(ctx)
 	if err != nil {
 		return nil, err
@@ -199,7 +249,7 @@ type container struct {
 
 // inspect lists IDs with one command and decodes `<kind> inspect` of them into
 // out. An empty list makes no second call.
-func (c cli) inspect(ctx context.Context, kind string, list []string, out any) error {
+func (c *cli) inspect(ctx context.Context, kind string, list []string, out any) error {
 	raw, err := c.run(ctx, list...)
 	if err != nil {
 		return err
@@ -219,7 +269,7 @@ func (c cli) inspect(ctx context.Context, kind string, list []string, out any) e
 	return nil
 }
 
-func (c cli) containers(ctx context.Context) ([]container, error) {
+func (c *cli) containers(ctx context.Context) ([]container, error) {
 	var raw []struct {
 		ID     string `json:"Id"`
 		Name   string `json:"Name"`
@@ -269,7 +319,7 @@ func (c cli) containers(ctx context.Context) ([]container, error) {
 	return out, nil
 }
 
-func (c cli) networks(ctx context.Context, containers []container) ([]Resource, error) {
+func (c *cli) networks(ctx context.Context, containers []container) ([]Resource, error) {
 	var raw []struct {
 		ID         string                     `json:"Id"`
 		Name       string                     `json:"Name"`
@@ -295,7 +345,7 @@ func (c cli) networks(ctx context.Context, containers []container) ([]Resource, 
 	return out, nil
 }
 
-func (c cli) volumes(ctx context.Context, containers []container) ([]Resource, error) {
+func (c *cli) volumes(ctx context.Context, containers []container) ([]Resource, error) {
 	var raw []struct {
 		Name   string            `json:"Name"`
 		Labels map[string]string `json:"Labels"`
@@ -316,7 +366,7 @@ func (c cli) volumes(ctx context.Context, containers []container) ([]Resource, e
 	return out, nil
 }
 
-func (c cli) images(ctx context.Context, containers []container) ([]Resource, error) {
+func (c *cli) images(ctx context.Context, containers []container) ([]Resource, error) {
 	var raw []struct {
 		ID       string   `json:"Id"`
 		RepoTags []string `json:"RepoTags"`

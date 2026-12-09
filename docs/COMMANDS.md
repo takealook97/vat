@@ -553,7 +553,11 @@ Removed with `git worktree remove <path>`, never `--force`.
   removed; networks and images go unless an outside container uses them. Volumes
   carrying the project's label, and anonymous volumes only its containers
   mounted, go only with `--data`. Each is re-inspected by ID before acting; no
-  force flag, no prune.
+  force flag, no prune. The engine is chosen once, the way the docker command line
+  chooses it: `DOCKER_CONTEXT` when set, else `DOCKER_HOST`, else the current
+  context. Every later docker command names that engine with `--host` and runs
+  without `DOCKER_CONTEXT` or `DOCKER_HOST` in its environment, so the engine
+  classified as local is the engine acted on.
 
 Protected branches, never removed locally or remotely: the landing target, the
 branch `refs/remotes/<remote>/HEAD` points at, the workspace default branch,

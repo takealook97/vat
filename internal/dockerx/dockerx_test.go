@@ -30,6 +30,11 @@ type reply struct {
 
 func fakeDocker() int {
 	args := strings.Join(os.Args[1:], " ")
+	for _, name := range []string{"DOCKER_HOST", "DOCKER_CONTEXT"} {
+		if _, ok := os.LookupEnv(name); ok {
+			args += " [inherited " + name + "]"
+		}
+	}
 	logFile, err := os.OpenFile(os.Getenv("DOCKERX_LOG"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err == nil {
 		_, _ = fmt.Fprintln(logFile, args)
@@ -78,6 +83,34 @@ func fake(t *testing.T, script map[string]reply) (dockerx.Client, func() []strin
 	}
 }
 
+// localHost is the engine resolvedFake selects through DOCKER_HOST.
+const localHost = "unix:///run/docker.sock"
+
+// resolvedFake is fake with the engine already chosen, as clean always does
+// before anything else; every scripted command carries --host.
+func resolvedFake(t *testing.T, script map[string]reply) (dockerx.Client, func() []string) {
+	t.Helper()
+	hosted := make(map[string]reply, len(script))
+	for args, r := range script {
+		hosted["--host "+localHost+" "+args] = r
+	}
+	client, calls := fake(t, hosted)
+	t.Setenv("DOCKER_CONTEXT", "")
+	t.Setenv("DOCKER_HOST", localHost)
+	if _, err := client.Endpoint(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	return client, func() []string {
+		out := []string{}
+		for _, call := range calls() {
+			if call != "" {
+				out = append(out, strings.TrimPrefix(call, "--host "+localHost+" "))
+			}
+		}
+		return out
+	}
+}
+
 func TestIsLocalHostClassifiesEndpoints(t *testing.T) {
 	cases := map[string]bool{
 		"unix:///var/run/docker.sock":      true,
@@ -103,6 +136,7 @@ func TestEndpointPrefersDockerHostThenTheContext(t *testing.T) {
 	client, calls := fake(t, map[string]reply{
 		"context inspect --format {{json .Endpoints.docker.Host}}": {Out: `"unix:///run/docker.sock"` + "\n"},
 	})
+	t.Setenv("DOCKER_CONTEXT", "")
 	t.Setenv("DOCKER_HOST", "")
 	ep, err := client.Endpoint(ctx)
 	if err != nil || !ep.Local || ep.Host != "unix:///run/docker.sock" {
@@ -122,6 +156,7 @@ func TestEndpointRejectsMalformedContextOutput(t *testing.T) {
 	client, _ := fake(t, map[string]reply{
 		"context inspect --format {{json .Endpoints.docker.Host}}": {Out: "not json"},
 	})
+	t.Setenv("DOCKER_CONTEXT", "")
 	t.Setenv("DOCKER_HOST", "")
 	if _, err := client.Endpoint(context.Background()); err == nil {
 		t.Fatal("malformed context accepted")
@@ -157,7 +192,7 @@ func inventoryScript() map[string]reply {
 }
 
 func TestInventoryLinksEveryKind(t *testing.T) {
-	client, _ := fake(t, inventoryScript())
+	client, _ := resolvedFake(t, inventoryScript())
 	resources, err := client.Inventory(context.Background())
 	if err != nil {
 		t.Fatalf("Inventory: %v", err)
@@ -189,7 +224,7 @@ func TestInventoryLinksEveryKind(t *testing.T) {
 }
 
 func TestInventoryOfAnEmptyEngineMakesNoInspectCall(t *testing.T) {
-	client, calls := fake(t, map[string]reply{
+	client, calls := resolvedFake(t, map[string]reply{
 		"container ls --all --quiet --no-trunc": {},
 		"network ls --quiet --no-trunc":         {},
 		"volume ls --quiet":                     {},
@@ -213,7 +248,7 @@ func TestInventoryRejectsMalformedJSONAtEveryKind(t *testing.T) {
 	} {
 		script := inventoryScript()
 		script[key] = reply{Out: "{not json"}
-		client, _ := fake(t, script)
+		client, _ := resolvedFake(t, script)
 		_, err := client.Inventory(context.Background())
 		if err == nil || errors.Is(err, dockerx.ErrUnreachable) {
 			t.Errorf("%s: malformed JSON gave %v", key, err)
@@ -224,14 +259,22 @@ func TestInventoryRejectsMalformedJSONAtEveryKind(t *testing.T) {
 func TestMissingBinaryAndUnreachableDaemonAreDistinct(t *testing.T) {
 	ctx := context.Background()
 	missing := dockerx.NewWithBinary(filepath.Join(t.TempDir(), "no-such-docker"))
-	if _, err := missing.Inventory(ctx); !errors.Is(err, dockerx.ErrNotInstalled) {
-		t.Errorf("missing binary: %v", err)
+	if _, err := missing.Inventory(ctx); err == nil {
+		t.Error("an inventory ran before an engine was chosen")
 	}
+	t.Setenv("DOCKER_CONTEXT", "")
 	t.Setenv("DOCKER_HOST", "")
 	if _, err := missing.Endpoint(ctx); !errors.Is(err, dockerx.ErrNotInstalled) {
 		t.Errorf("missing binary endpoint: %v", err)
 	}
-	down, _ := fake(t, map[string]reply{})
+	t.Setenv("DOCKER_HOST", localHost)
+	if _, err := missing.Endpoint(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := missing.Inventory(ctx); !errors.Is(err, dockerx.ErrNotInstalled) {
+		t.Errorf("missing binary: %v", err)
+	}
+	down, _ := resolvedFake(t, map[string]reply{})
 	_, err := down.Inventory(ctx)
 	if !errors.Is(err, dockerx.ErrUnreachable) || errors.Is(err, dockerx.ErrNotInstalled) {
 		t.Errorf("unreachable daemon: %v", err)
@@ -239,7 +282,7 @@ func TestMissingBinaryAndUnreachableDaemonAreDistinct(t *testing.T) {
 	for _, stage := range []string{"network ls --quiet --no-trunc", "volume ls --quiet", "image ls --all --quiet --no-trunc"} {
 		script := inventoryScript()
 		delete(script, stage)
-		client, _ := fake(t, script)
+		client, _ := resolvedFake(t, script)
 		if _, err := client.Inventory(ctx); !errors.Is(err, dockerx.ErrUnreachable) {
 			t.Errorf("%s failing: %v", stage, err)
 		}
@@ -248,7 +291,7 @@ func TestMissingBinaryAndUnreachableDaemonAreDistinct(t *testing.T) {
 
 func TestStopAndRemovePassOnlyTheID(t *testing.T) {
 	ctx := context.Background()
-	client, calls := fake(t, map[string]reply{
+	client, calls := resolvedFake(t, map[string]reply{
 		"container stop -- c-web": {},
 		"container rm -- c-web":   {},
 		"network rm -- n-demo":    {},
@@ -280,5 +323,58 @@ func TestStopAndRemovePassOnlyTheID(t *testing.T) {
 	}
 	if err := client.Stop(ctx, "unknown"); !errors.Is(err, dockerx.ErrUnreachable) {
 		t.Errorf("failing stop: %v", err)
+	}
+}
+
+func TestTheContextWinsOverDockerHostAndEveryCommandNamesTheEngine(t *testing.T) {
+	ctx := context.Background()
+	const chosen = "unix:///run/chosen.sock"
+	client, calls := fake(t, map[string]reply{
+		"context inspect --format {{json .Endpoints.docker.Host}} -- fixture-ctx": {Out: `"` + chosen + `"`},
+		"--host " + chosen + " container stop -- c-web":                           {},
+		"--host " + chosen + " container rm -- c-web":                             {},
+	})
+	t.Setenv("DOCKER_HOST", "unix:///run/other.sock")
+	t.Setenv("DOCKER_CONTEXT", "fixture-ctx")
+
+	ep, err := client.Endpoint(ctx)
+	if err != nil || ep.Host != chosen || !ep.Local {
+		t.Fatalf("endpoint = %+v, %v", ep, err)
+	}
+	if err := client.Stop(ctx, cWeb); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Remove(ctx, "container", cWeb); err != nil {
+		t.Fatal(err)
+	}
+
+	got := calls()
+	if len(got) != 3 {
+		t.Fatalf("calls = %v", got)
+	}
+	for _, call := range got {
+		if strings.Contains(call, "[inherited") {
+			t.Errorf("a child saw an engine selector: %q", call)
+		}
+	}
+	for _, call := range got[1:] {
+		if !strings.HasPrefix(call, "--host "+chosen+" ") {
+			t.Errorf("a command did not name the engine: %q", call)
+		}
+	}
+}
+
+func TestARemoteContextIsNotLocal(t *testing.T) {
+	client, calls := fake(t, map[string]reply{
+		"context inspect --format {{json .Endpoints.docker.Host}} -- far": {Out: `"ssh://build.example.invalid"`},
+	})
+	t.Setenv("DOCKER_HOST", "unix:///run/docker.sock")
+	t.Setenv("DOCKER_CONTEXT", "far")
+	ep, err := client.Endpoint(context.Background())
+	if err != nil || ep.Local {
+		t.Fatalf("endpoint = %+v, %v", ep, err)
+	}
+	if got := calls(); len(got) != 1 {
+		t.Errorf("calls = %v", got)
 	}
 }
