@@ -8,6 +8,7 @@ import (
 	"github.com/takealook97/vat/internal/brain"
 	"github.com/takealook97/vat/internal/fsx"
 	"github.com/takealook97/vat/internal/gitx"
+	"github.com/takealook97/vat/internal/lint"
 	"github.com/takealook97/vat/internal/manifest"
 	"github.com/takealook97/vat/internal/ui"
 	"github.com/takealook97/vat/internal/workspace"
@@ -187,11 +188,10 @@ func runBrainNew(ctx context.Context, env *Env, args []string) error {
 // which in an active one is always yes; pinned to a file, it can ask whether
 // this claim's evidence moved, which is usually no.
 func sourceReferenceFor(ctx context.Context, ws *workspace.Workspace, owner, sourcePath string) (string, error) {
-	repo, ok := ws.Manifest.Find(owner)
+	dir, ok := lint.SourceOwnerDir(ws, owner)
 	if !ok {
 		return "", usageErrorf("%q is not a repository in %s", owner, manifest.FileName)
 	}
-	dir := ws.RepoPath(repo)
 	if !fsx.IsDir(dir) {
 		return "", usageErrorf("%s is not cloned, so its revision cannot be recorded", owner)
 	}
@@ -227,11 +227,10 @@ func currentRevisionOf(ctx context.Context, ws *workspace.Workspace, owner strin
 	if ws == nil || strings.TrimSpace(owner) == "" {
 		return ""
 	}
-	repo, ok := ws.Manifest.Find(owner)
+	dir, ok := lint.SourceOwnerDir(ws, owner)
 	if !ok {
 		return ""
 	}
-	dir := ws.RepoPath(repo)
 	if !gitx.IsRepository(dir) {
 		return ""
 	}
@@ -372,20 +371,20 @@ func checkAgentSourcePath(ctx context.Context, ws *workspace.Workspace, record b
 	if !ok || strings.TrimSpace(path) == "" {
 		return nil
 	}
-	repo, ok := ws.Manifest.Find(owner)
+	dir, ok := lint.SourceOwnerDir(ws, owner)
 	if !ok || record.SourceExternal {
 		return fmt.Errorf("%s: agent promotion requires evidence in a governed source repository", record.ID)
 	}
 	// A missing clone is not a missing file. Reporting it as one sends the
 	// reader to re-check evidence that is fine instead of to the repository.
-	if !gitx.IsRepository(ws.RepoPath(repo)) {
+	if !gitx.IsRepository(dir) {
 		return fmt.Errorf("%s: vat could not read %s to confirm the evidence", record.ID, owner)
 	}
-	if _, err := gitx.FileAtRevision(ctx, ws.RepoPath(repo), revision, path); err != nil {
+	if _, err := gitx.FileAtRevision(ctx, dir, revision, path); err != nil {
 		return fmt.Errorf("%s: %s does not hold %s at %s", record.ID, owner, path, shortRevision(revision))
 	}
 	if record.IsCurrentStateClaim() && request.Reverified && request.SourceRevision != "" && request.SourceRevision != revision {
-		if _, err := gitx.FileAtRevision(ctx, ws.RepoPath(repo), request.SourceRevision, path); err != nil {
+		if _, err := gitx.FileAtRevision(ctx, dir, request.SourceRevision, path); err != nil {
 			return fmt.Errorf("%s: %s does not hold %s at %s", record.ID, owner, path, shortRevision(request.SourceRevision))
 		}
 	}

@@ -616,6 +616,17 @@ func checkBrain(ctx context.Context, ws *workspace.Workspace, opts Options) ([]F
 // moved on, the claim is not automatically false — a typo commit changes
 // nothing — but it is no longer known to be true. Reporting the drift turns
 // "someone should re-check this eventually" into a specific, dated item.
+// SourceOwnerDir resolves a source owner, preferring governed repositories over the workspace root.
+func SourceOwnerDir(ws *workspace.Workspace, owner string) (string, bool) {
+	if repo, ok := ws.Manifest.Find(owner); ok {
+		return ws.RepoPath(repo), true
+	}
+	if owner == ws.Manifest.Workspace.Name {
+		return ws.Root, true
+	}
+	return "", false
+}
+
 func checkSourceRevisions(ctx context.Context, ws *workspace.Workspace, store *brain.Store) []Finding {
 	var findings []Finding
 	for _, record := range store.CurrentStateClaims() {
@@ -626,7 +637,7 @@ func checkSourceRevisions(ctx context.Context, ws *workspace.Workspace, store *b
 		if !ok {
 			continue
 		}
-		repo, known := ws.Manifest.Find(repoName)
+		dir, known := SourceOwnerDir(ws, repoName)
 		if record.SourceExternal {
 			// Declared as a system this workspace does not govern. Nothing here
 			// can resolve its revision, which is the point of saying so.
@@ -652,7 +663,6 @@ func checkSourceRevisions(ctx context.Context, ws *workspace.Workspace, store *b
 			})
 			continue
 		}
-		dir := ws.RepoPath(repo)
 		if !gitx.IsRepository(dir) {
 			continue
 		}
