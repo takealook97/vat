@@ -47,6 +47,7 @@ internal/gitx           the git command line
 internal/syncx          the update state machine
 internal/doctor         environment diagnosis
 internal/lint           workspace rules and safe repair
+internal/repair         the repairs that need no judgement, as idempotent steps
 internal/harness        generated regions, roles, runtime adapters
 internal/brain          records, projections, lifecycle, query
 internal/changeset      multi-repository completion records
