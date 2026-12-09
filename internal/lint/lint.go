@@ -674,8 +674,11 @@ func checkSourceRevisions(ctx context.Context, ws *workspace.Workspace, store *b
 		dir, known := SourceOwnerDir(ws, repoName)
 		if record.SourceExternal {
 			// Declared as a system this workspace does not govern. Nothing here
-			// can resolve its revision, which is the point of saying so.
-			if known {
+			// can resolve its revision, which is the point of saying so. Only a
+			// manifest entry counts as governed: the workspace's own name
+			// resolves to the root for records that are not external, and an
+			// external record naming it linted clean before that fallback.
+			if _, governed := ws.Manifest.Find(repoName); governed {
 				findings = append(findings, Finding{
 					Rule: "brain/source-external-governed", Severity: SeverityError, Subject: record.ID,
 					Message: fmt.Sprintf("source_external is set, but %q is governed by %s",

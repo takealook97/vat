@@ -60,3 +60,21 @@ func TestSourceRefAcceptsTheWorkspaceRootName(t *testing.T) {
 		t.Fatalf("repository must win: %+v", f)
 	}
 }
+
+func TestExternalRecordNamingTheWorkspaceStaysFreeOfFindings(t *testing.T) {
+	root := t.TempDir()
+	ws := &workspace.Workspace{Root: root, Manifest: manifest.Default("rootname")}
+	check := func(name string) []Finding {
+		record := brain.Record{Metadata: brain.Metadata{ID: "G-0001", Status: brain.StatusActive, ClaimKind: brain.ClaimCurrentState,
+			SourceRef: name + "@abcdef0123456789", SourceExternal: true}, Kind: brain.KindGap}
+		return checkSourceRevisions(context.Background(), ws, &brain.Store{Records: []brain.Record{record}})
+	}
+	if findings := check("rootname"); len(findings) != 0 {
+		t.Fatalf("an external record naming the workspace was reported, as it was not in v0.8.2: %+v", findings)
+	}
+	ws.Manifest = manifest.WithRepo(ws.Manifest, manifest.Repo{Name: "governed", Path: "governed"})
+	findings := check("governed")
+	if len(findings) != 1 || findings[0].Rule != "brain/source-external-governed" || findings[0].Severity != SeverityError {
+		t.Fatalf("a governed repository cited as external: %+v", findings)
+	}
+}
