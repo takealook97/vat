@@ -6,6 +6,123 @@ Notable changes to `vat`. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `vat repair` runs every repair that needs no judgement, so the diagnosis
+  commands can stay read-only: widening `requires.vat`, brain expiry and
+  archive, the managed `.gitignore` region, the harness render, and the brain
+  projections, in that order. Each step writes only when the bytes differ, so a
+  second run changes no file. It never stages, commits, pushes, changes a
+  branch, or touches a remote, and it does not act on the findings that need a
+  person; it counts them per rule. `--check` writes nothing, creates no lock
+  file, and exits `1` when any step has work.
+- A binary newer than a workspace's `requires.vat` may run `vat repair` and
+  nothing else. Repair widens only the upper bound of the form `>=A <B`, only
+  when `B` starts the running minor line (`>=0.8.0 <0.9.0` becomes
+  `>=0.8.0 <0.10.0` under 0.9), and changes no other byte of `vat.yaml`. It
+  never adds a range, never moves the lower bound, never rewrites a `vat.yaml`
+  that is a symbolic link, and keeps the file's permission bits. When it may
+  not widen, or `--keep-requires` is given, it writes nothing in any step and
+  exits `1` naming the constraint to write by hand. SPEC 4.4 states the rule.
+- `vat hooks install | check | remove`. A clone opts in to running
+  `vat repair --quiet --keep-requires` after every merge; nothing is installed
+  unless `install` is run, and the opt-in is the local git config key
+  `vat.hooks=managed`, which no commit carries. `install` writes one
+  `post-merge` hook only into the clone's own private hooks directory, never
+  into a tracked or shared one, never over a hook somebody else wrote, and
+  never through anything that is not a regular file; otherwise it prints the
+  block to add by hand. The hook only calls repair and always exits `0`.
+  `check` writes nothing and names a `core.hooksPath` that another scope
+  overrides. `remove` removes only what `install` wrote and nobody edited.
+  `--tracked-hooks` also points `core.hooksPath` at a tracked `.githooks/`
+  where no scope sets it. `vat doctor` shows a Hooks section only in a clone
+  that opted in. docs/HARNESS.md no longer says vat installs no hooks: it
+  generates no runtime hooks, and this git hook is the one it installs, on
+  request.
+- `vat clean` removes what finished work left behind and judges that the rest
+  has landed. Without `--apply` it prints a plan and writes nothing, not even a
+  remote-tracking ref. `--apply` fetches, then removes landed linked worktrees,
+  landed local branches and their remote counterparts, and the containers,
+  networks and images of compose projects wholly inside the workspace on a
+  local engine. `--data` adds ignored files in removed worktrees and the
+  projects' volumes, and is not recoverable. `--remote <name>` names the
+  remote whose branches count as landed. It never removes an unpushed commit,
+  an unmerged branch, a stash, a dirty tree, a protected branch, a branch that
+  moved on the remote, a locked or missing worktree, or a docker resource it
+  cannot place inside the workspace; it lists each one and exits `1` while
+  unlanded work remains. Its stated limits: commits reachable only from a
+  reflog are not judged; a partial clone is not judged and its items are
+  `blocked`, because a lookup there could fetch; a volume that does not say
+  whose it is is `retained`; a resource on a non-local engine is never
+  cleaned. **clean** is a row in the vocabulary table of docs/METHODOLOGY.md.
+- `vat changeset record --closed-before <YYYY-MM-DD> --no-record "<reason>"`
+  settles every closed changeset closed before that date that has neither
+  knowledge nor a reason, and `vat changeset rollback-lost [<id>] --reason
+  "<text>"` records return points a person attests are lost, judged only in a
+  complete clone of its own and with a lookup that never fetches. Both list
+  what they would write and write nothing without `--apply`, skip a record
+  whose bytes differ from what vat would write for it, report a record that
+  changed since it was read as conflicted, and carry on after one record
+  fails. Neither is run by repair or a hook: the reason is the person's own
+  statement about each record.
+- `vat repo list --json` rows carry `workspace_default_branch` and
+  `effective_branch`, the repository's override when present and otherwise
+  the workspace default. Every existing key and value is unchanged.
+- `scripts/compat-check.sh` builds v0.6.5, v0.7.0, v0.8.0 and v0.8.2 from their
+  tags, writes a workspace with each, and checks that the candidate prints what
+  v0.8.2 prints apart from a commented list of permitted differences, that a
+  range below the candidate is refused naming `vat repair`, and that older
+  binaries the range admits still read a repaired workspace. It is run before a
+  release and is not part of `make check`; CONTRIBUTING.md says how.
+
+### Changed
+
+- Upgrading from 0.8: the `vat upgrade` of 0.8.2 does not know about
+  `vat repair`. After the first upgrade to 0.9, run `vat repair` once by hand
+  in each workspace. Until then, every other command refuses a workspace whose
+  `requires.vat` range ends below 0.9, exits `1`, and says to run
+  `vat repair`. From 0.9 on, `vat upgrade` runs the new binary's repair
+  itself.
+- On a workspace with no `requires.vat` range, repair rebuilds the brain
+  projections in this binary's format, as `vat brain build` does. A binary
+  older than 0.8.0 then reports `brain/generated-drift` on `brain/CURRENT.md`
+  and `brain/graph.json` until it rebuilds them. That is the projection format
+  of 0.8.0, not a new one. Setting `requires.vat` is the remedy: repair writes
+  nothing that a binary the range admits cannot read.
+- CONTRIBUTING.md gains design rule 9: a rule added in a release does not
+  report an error on records written before it. It enters as a warning for one
+  minor version, or ships with a `vat repair` step that satisfies it.
+- The too-new refusal names `vat repair` as the way to adopt the running
+  version, where it told the reader to widen `requires.vat` by hand. Its exit
+  code is still `1`.
+- `vat upgrade`, after a successful install, runs the newly installed binary's
+  `vat repair` in the current workspace, but only when that binary, found
+  where the installer put it and not through PATH, answers `version --short`
+  with a well-formed version newer than the running one. Anything else prints
+  the hint to run `vat repair` in each workspace. A failed repair is reported
+  apart from the install and exits `1`.
+
+### Fixed
+
+- `vat upgrade` recognises a Homebrew or `go install` binary reached through a
+  symbolic link on PATH. It classified the link's own location and could not
+  tell how the binary was installed.
+- `changeset/closed-unlanded` says "closed without landing evidence" when the
+  record names no unlanded participant, instead of ending the sentence on an
+  empty list.
+- A brain record whose `source_ref` names the workspace itself (its
+  `workspace.name`) resolves to the root instead of being reported as a
+  repository the manifest does not know. A `source_external` record that names
+  the workspace lints as it did in 0.8.2.
+- `brain/unreferenced` no longer reports a linked worktree of the brain's own
+  repository as a second, unreferenced brain.
+- `workspace/gitignore-drift` reports a managed `.gitignore` region holding an
+  entry the roster does not, not only one missing an entry; `vat lint --fix`
+  and `vat repair` rewrite it.
+- Git commands vat runs no longer inherit the repository-local variables of a
+  calling git process, such as `GIT_DIR` from a hook, which could point them at
+  the wrong repository.
+
 ## [0.8.2] - 2026-11-19
 
 ### Fixed
